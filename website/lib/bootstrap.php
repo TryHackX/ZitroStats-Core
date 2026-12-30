@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.30.0');
+define('ZS_WEB_VERSION', '7.32.1');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -100,6 +100,7 @@ require __DIR__ . '/server_live.php';
 require __DIR__ . '/webchat.php';
 require __DIR__ . '/webcmd_words.php';
 require __DIR__ . '/webcmd.php';
+require __DIR__ . '/webcmd_offer.php';
 // comments, messages, friends, blocks and reports of contents
 require __DIR__ . '/richtext.php';
 require __DIR__ . '/people.php';

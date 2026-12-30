@@ -36,7 +36,8 @@ const WEBCMD_SHOWS = ['stats' => ['stats', 'climb'], 'otherstats' => ['stats'], 
 const WEBCMD_TOPIC_SHOWS = ['rival' => ['weapons', 'maps']];
 
 // The commands of $sid as its scripts list them: ['zs' => ['level' => 1|2, 'commands' => [['n' => names, 'u' => usage, 'w' => what it
-// does, 't' => topic, 'k' => kind], ...]], ...]; [] while the game offers none
+// does, 't' => topic, 'k' => kind, 's' => the set of words of its m, flag or sort], ...], 'sets' => [name => words], 'paging' => a request may
+// name a page], ...]; [] while the game offers none
 function webcmd_lists(int $sid): array
 {
     static $memo = [];
@@ -52,9 +53,14 @@ function webcmd_lists(int $sid): array
             if (!is_array($c) || !is_array($c['n'] ?? null) || !in_array($c['k'] ?? '', WEBCMD_KINDS, true)) continue;
             $names = array_values(array_filter($c['n'], static fn($n): bool => is_string($n) && preg_match('/^[a-z0-9_-]{1,40}$/D', $n) === 1));
             if (!$names || !is_string($c['u'] ?? null) || !is_string($c['w'] ?? null)) continue;
-            $rows[] = ['n' => $names, 'u' => mb_substr($c['u'], 0, 120), 'w' => mb_substr($c['w'], 0, 200), 't' => is_string($c['t'] ?? null) ? $c['t'] : '', 'k' => $c['k']];
+            $rows[] = ['n' => $names, 'u' => mb_substr($c['u'], 0, 120), 'w' => mb_substr($c['w'], 0, 200), 't' => is_string($c['t'] ?? null) ? $c['t'] : '', 'k' => $c['k'],
+                's' => is_string($c['s'] ?? null) ? $c['s'] : ''];
         }
-        if ($rows) $out[$script] = ['level' => ($list['level'] ?? 1) === 2 ? 2 : 1, 'commands' => $rows];
+        $sets = [];
+        foreach (is_array($list['sets'] ?? null) ? $list['sets'] : [] as $name => $words) {
+            if (is_array($words)) $sets[$name] = array_values(array_filter(array_slice($words, 0, 400), static fn($w): bool => is_string($w) && preg_match('/^[\x21-\x7e]{1,40}$/D', $w) === 1));
+        }
+        if ($rows) $out[$script] = ['level' => ($list['level'] ?? 1) === 2 ? 2 : 1, 'commands' => $rows, 'sets' => $sets, 'paging' => ($list['paging'] ?? false) === true];
     }
     return $memo[$sid] = $out;
 }
@@ -65,14 +71,13 @@ function webcmd_ready(int $sid): bool
     return webchat_ready($sid) && webcmd_lists($sid) !== [];
 }
 
-// The commands of the admins the rights of the moderators let them run (lib/rights.php 'game')
-const WEBCMD_RIGHTS = ['mod_cmd_kick' => ['players', 'kick'], 'mod_cmd_say' => ['players', 'say', 'pm'], 'mod_cmd_map' => ['players', 'map', 'nextmap', 'restart']];
-
-// The commands of the admins the visitor may run where the game takes them, by their first names: null = every one (an admin)
+// The commands of the admins the visitor may run where the game takes them: null = every one (an admin of the panel), else those of
+// the role of a moderator or of an admin by SteamID (lib/staff.php)
 function webcmd_allowed(): ?array
 {
     if (is_admin()) return null;
-    return array_values(array_unique(array_merge([], ...array_values(array_filter(WEBCMD_RIGHTS, 'mod_may', ARRAY_FILTER_USE_KEY)))));
+    $role = staff_role();
+    return $role === null ? [] : staff_names($role);
 }
 
 // the visitor may run commands of the admins there
@@ -121,7 +126,7 @@ function webcmd_person(int $sid, bool $admin): ?array
     foreach ($user['profiles'] ?? [] as $p) if ((int) ($p['server_id'] ?? 0) === $sid) $mine[] = (int) $p['profile_id'];
     if ($user !== null && (!$admin || !is_admin())) {
         $owner = community_owner($user['key']);
-        return ['key' => substr($owner, 0, 32), 'name' => webchat_name($sid) . ($admin ? ' (mod)' : ''), 'mine' => $mine, 'owner' => $owner];
+        return ['key' => substr($owner, 0, 32), 'name' => webchat_name($sid) . ($admin ? (staff_role() === 'admin' ? ' (admin)' : ' (mod)') : ''), 'mine' => $mine, 'owner' => $owner];
     }
     if (!is_admin()) return null;
     return ['key' => substr(community_owner("command\0" . admin_name()), 0, 32), 'name' => webchat_clean(admin_name(), 40), 'mine' => $mine, 'owner' => null];
@@ -154,7 +159,8 @@ function webcmd_wait(int $sid, string $key, bool $public, bool $page = false): i
     }
 }
 
-// POST p=webcmd: text, as (player|admin). [the HTTP code, the answer for the script: message, or answer, or job (ask again)]
+// POST p=webcmd: text, as (player|admin), page (of the list it shows), line (instead of the text: the public command of that line of
+// the chat, for its reader alone). [the HTTP code, the answer for the script: message, or answer, or job (ask again)]
 function webcmd_post(int $sid): array
 {
     if (!webcmd_ready($sid)) return [404, ['message' => t('cmd_off')]];
@@ -165,6 +171,15 @@ function webcmd_post(int $sid): array
     if ($who === null) return [401, ['message' => t('webchat_signin')]];
     if (!$admin && ($muted = webchat_muted()) !== null) return [403, ['message' => webchat_mute_text($muted)]];
     $text = webchat_clean(post_str('text', 2000), WEBCMD_TEXT);
+    $page = max(0, min(99999, (int) post_str('page', 6)));
+    // another page of what somebody showed to everybody: "!rivals" is still about them
+    $about = $who['mine'][0] ?? 0;
+    if (($line = (int) post_str('line', 12)) > 0) {
+        $asked = webcmd_shared_command($sid, $line);
+        if ($asked === null) return [404, ['message' => t('cmd_gone')]];
+        [$text, $about] = $asked;
+        $admin = false;
+    }
     $parts = webcmd_parse($text);
     if ($parts === null) return [422, ['message' => t('cmd_empty')]];
     [$sign, $name, $rest] = $parts;
@@ -185,14 +200,14 @@ function webcmd_post(int $sid): array
         $member = community_atomic(static fn() => community_lock_member($viewer));
         if ((int) ($member['chat_until'] ?? 0) > time()) return [403, ['message' => webchat_mute_text($member)]];
     }
-    $wait = webcmd_wait($sid, $who['key'], $public, $row['t'] === 'page');
+    $wait = webcmd_wait($sid, $who['key'], $public, $row['t'] === 'page' || $page > 0);
     if ($wait > 0) return [429, ['message' => t('webchat_wait', $wait)]];
     $text = $sign . $name . ($rest === '' ? '' : ' ' . $rest);
     $id = bin2hex(random_bytes(16));
     $dir = rotation_dir($sid);
     if ($dir === null || !is_dir($dir . '/commands')) return [503, ['message' => t('cmd_none')]];
-    rotation_write($dir . '/commands/' . $id . '.json', ['to' => $script, 'text' => $text, 'name' => $who['name'], 'key' => $who['key'], 'viewer' => $who['mine'][0] ?? 0,
-        'admin' => $admin, 'ctx' => ['by' => $who['key'], 'to' => $script, 'text' => $text, 'public' => $public, 'admin' => $admin, 'name' => $row['n'][0], 'topic' => $row['t']]]);
+    rotation_write($dir . '/commands/' . $id . '.json', ['to' => $script, 'text' => $text, 'name' => $who['name'], 'key' => $who['key'], 'viewer' => $about, 'page' => $page,
+        'admin' => $admin, 'mod' => $admin && staff_role() !== 'admin', 'ctx' => ['by' => $who['key'], 'to' => $script, 'text' => $text, 'public' => $public, 'admin' => $admin, 'name' => $row['n'][0], 'topic' => $row['t']]]);
     if ($theirs && !is_admin()) community_log(community_actor(), 'command', null, $sid, '', '', $text);
     // the other requests of this visitor do not wait for this one
     if (session_status() === PHP_SESSION_ACTIVE) session_write_close();
@@ -287,7 +302,8 @@ function webcmd_publish(int $sid, array $who, string $text, array $answer): ?int
     if (!webcmd_public_ready()) return null;
     try {
         q('INSERT INTO zs_web_chat_lines (server_id, owner, name, text, at, game, answer) VALUES (?, UNHEX(?), ?, ?, ?, 0, ?)', [$sid, $who['owner'], mb_substr($who['name'], 0, 64),
-            $text, time(), json_encode(array_intersect_key($answer, ['page' => 1, 'pages' => 1, 'cut' => 1, 'lines' => 1]), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
+            $text, time(), json_encode(array_intersect_key($answer, ['page' => 1, 'pages' => 1, 'cut' => 1, 'lines' => 1]) + ['viewer' => $who['mine'][0] ?? 0],
+                JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)]);
         $id = (int) db()->lastInsertId();
         webchat_recent_forget($sid);
         return $id > 0 ? $id : null;
@@ -297,15 +313,31 @@ function webcmd_publish(int $sid, array $who, string $text, array $answer): ?int
     }
 }
 
-// the answer of a public command by the id of its line in the chat, for everybody who reads the chat; null once it is gone
-function webcmd_shared(int $sid, int $line): ?array
+// the line of a public command in the chat with its answer ('data'); null once it is gone
+function webcmd_shared_line(int $sid, int $line): ?array
 {
     if ($line < 1 || !webchat_settings()['on'] || !webcmd_public_ready()) return null;
     $r = row('SELECT name, text, at, answer FROM zs_web_chat_lines WHERE id=? AND server_id=? AND game=0 AND answer IS NOT NULL AND at>=?', [$line, $sid, time() - WEBCMD_SHOWN]);
-    $a = $r ? json_decode((string) $r['answer'], true) : null;
-    if (!is_array($a)) return null;
-    return ['state' => 'ok', 'text' => (string) $r['text'], 'name' => (string) $r['name'], 'admin' => false, 't' => (int) $r['at'], 'line' => $line,
+    $data = $r ? json_decode((string) $r['answer'], true) : null;
+    return is_array($data) ? ['data' => $data] + $r : null;
+}
+
+// the answer of a public command by the id of its line in the chat, for everybody who reads the chat; null once it is gone
+function webcmd_shared(int $sid, int $line): ?array
+{
+    $r = webcmd_shared_line($sid, $line);
+    if ($r === null) return null;
+    $a = $r['data'];
+    // only ZitroStats answers for everybody
+    return ['state' => 'ok', 'text' => (string) $r['text'], 'name' => (string) $r['name'], 'admin' => false, 'to' => 'zs', 't' => (int) $r['at'], 'line' => $line,
         'page' => (int) ($a['page'] ?? 0), 'pages' => (int) ($a['pages'] ?? 0), 'cut' => ($a['cut'] ?? false) === true, 'lines' => webcmd_lines($a['lines'] ?? null)];
+}
+
+// the public command of a line of the chat as its reader asks it for themselves, and the account of the one it is about
+function webcmd_shared_command(int $sid, int $line): ?array
+{
+    $r = webcmd_shared_line($sid, $line);
+    return $r === null ? null : ['/' . substr((string) $r['text'], 1), (int) ($r['data']['viewer'] ?? 0)];
 }
 
 // the lines of the public commands go a day later (lib/webchat.php webchat_gc)
@@ -314,21 +346,29 @@ function webcmd_gc(): void
     if (webcmd_public_ready()) q('DELETE FROM zs_web_chat_lines WHERE answer IS NOT NULL AND at<? LIMIT 5000', [time() - WEBCMD_KEEP]);
 }
 
-// The commands for the hints under the field (assets/chat.js), in the language of the page and, for a visitor, without those
-// of the admins: [['n' => names, 'u' => ['top', [['strona', false], ...]], 'w' => what it does, 'k' => kind], ...]
+// The commands for the hints over the field (assets/chat.js), in the language of the page and, for a visitor, without those
+// of the admins: 'commands' [['n' => names, 'u' => '<metric> [page]', 'w' => what it does, 'k' => kind, 'a' => its arguments
+// (webcmd_slots), 'af' => 1 for one of AntiFake], ...] and 'sets', the sets of words the arguments name
 function webcmd_offer(int $sid): array
 {
     $admins = webcmd_admins($sid);
-    $out = $seen = [];
-    foreach (webcmd_lists($sid) as $list) {
+    $sets = webcmd_sets($sid);
+    $out = $seen = $used = [];
+    foreach (webcmd_lists($sid) as $script => $list) {
         foreach ($list['commands'] as $c) {
             $admin = in_array($c['k'], ['a', 's', 'x'], true);
             if (($admin && (!$admins || $list['level'] < 2 || !webcmd_may($c))) || isset($seen[$c['n'][0] . ($admin ? '/' : '!')])) continue;
             $seen[$c['n'][0] . ($admin ? '/' : '!')] = true;
-            $out[] = ['n' => $c['n'], 'u' => webcmd_usage($c['u']), 'w' => webcmd_words($c['w']), 'k' => $c['k']];
+            $row = ['n' => $c['n'], 'u' => webcmd_usage($c['u']), 'w' => webcmd_words($c['w']), 'k' => $c['k']] + ($script === 'af' ? ['af' => 1] : []);
+            // what cannot be typed here needs no words
+            if (!in_array($c['k'], ['g', 'x'], true) && ($slots = webcmd_slots($c, $script))) $row['a'] = $slots;
+            foreach ($row['a'] ?? [] as $slot) foreach ($slot['s'] ?? [] as $name) $used[$name] = true;
+            if ($script === 'af') $sets['af.command'][] = $c['n'][0];
+            $out[] = $row;
         }
     }
-    return $out;
+    if (isset($sets['af.command'])) $sets['af.command'] = array_values(array_unique($sets['af.command']));
+    return ['commands' => $out, 'sets' => array_intersect_key($sets, $used)];
 }
 
 // the arguments of a usage of the game with their names written out: "!topby m* [pg]" gives "<metric> [page]". AntiFake
@@ -371,7 +411,8 @@ function webcmd_attributes(int $sid): string
     if ($who === null) return '';
     return ' data-cmds="' . h(url(['s' => $sid, 'p' => 'webcmd'])) . '" data-cmd-sid="' . $sid . '" data-cmd-list="' . h(webcmd_offer_url($sid)) . '" data-cmd-who="' . h($who['key']) . '"'
         . ' data-cmd-secret="' . h(implode(' ', WEBCMD_SECRET)) . '" data-cmd-server="' . h((string) (registered_servers()[$sid]['name'] ?? '')) . '"'
-        . (webcmd_admins($sid) ? ' data-cmd-admin="1"' : '') . (player_current() === null || !webcmd_public_ready() ? ' data-cmd-private="1"' : '');
+        . ' data-cmd-pages="' . h(implode(' ', array_keys(array_filter(webcmd_lists($sid), static fn(array $list): bool => $list['paging'])))) . '"'
+        . (webcmd_admins($sid) ? ' data-cmd-admin="' . (staff_role() === 'admin' ? '1' : 'mod') . '"' : '') . (player_current() === null || !webcmd_public_ready() ? ' data-cmd-private="1"' : '');
 }
 
 // what assets/chat.js says
@@ -379,9 +420,9 @@ function webcmd_texts(): array
 {
     $words = ['ask' => []];
     foreach (['everybody', 'only_you', 'as', 'as_player', 'as_admin', 'as_hint', 'send', 'asking', 'ready', 'timeout', 'failed', 'secret', 'game', 'panel', 'empty', 'list', 'none_like',
-        'keys', 'popular', 'others', 'in_game', 'in_panel', 'answer', 'open', 'whole', 'close', 'copy', 'copied', 'forget', 'page', 'prev', 'next', 'seen_all', 'seen_you',
-        'next_command', 'placeholder', 'run_too', 'cut', 'gone', 'ask_title'] as $k) $words[$k] = t('cmd_' . $k);
-    foreach (['map', 'nextmap', 'restart', 'kick', 'ban', 'mix', 'randomizemaplist'] as $k) $words['ask'][$k] = t('cmd_ask_' . $k);
+        'keys', 'keys_words', 'popular', 'others', 'in_game', 'in_panel', 'answer', 'open', 'whole', 'close', 'copy', 'copied', 'forget', 'page', 'page_word', 'page_of', 'page_number',
+        'first', 'prev', 'next', 'last', 'seen_all', 'seen_you', 'next_command', 'placeholder', 'run_too', 'cut', 'gone', 'ask_title'] as $k) $words[$k] = t('cmd_' . $k);
+    foreach (['map', 'nextmap', 'restart', 'kick', 'ban', 'mix', 'bal', 'randomizemaplist'] as $k) $words['ask'][$k] = t('cmd_ask_' . $k);
     return $words;
 }
 

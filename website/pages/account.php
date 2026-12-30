@@ -691,13 +691,13 @@ function account_privacy(?array $member, string $owner = ''): void
         $names = array_map(static fn(int $sid): string => (string) (registered_servers()[$sid]['name'] ?? '#' . $sid), $s['player_rate_servers']);
         $least = (int) $s['player_rate_minutes'];
         echo '<input type="hidden" name="social_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('rate_me_title')).'</legend>'
-            .'<label class="check"><input type="checkbox" name="rate_me" value="1"'.((int) ($member['rate_me'] ?? 0) === 1 ? ' checked' : '').'> <span><strong>'
+            .'<label class="check switch"><input type="checkbox" name="rate_me" value="1"'.((int) ($member['rate_me'] ?? 0) === 1 ? ' checked' : '').'> <span><strong>'
             .h(t('rate_me_label')).'</strong><small>'.h(t('rate_me_help', implode(', ', $names), $least > 0 ? t('rate_me_minutes', $least) : '')).'</small></span></label></fieldset>';
     }
     // the consent to being followed (lib/follows.php)
     if (follows_on() && social_ready('members')) {
         echo '<input type="hidden" name="follow_form" value="1"><fieldset class="privacy-parts privacy-social"><legend>'.h(t('fw_me_title')).'</legend>'
-            .'<label class="check"><input type="checkbox" name="follow_me" value="1"'.((int) ($member['follow_me'] ?? 1) === 1 ? ' checked' : '').'> <span><strong>'
+            .'<label class="check switch"><input type="checkbox" name="follow_me" value="1"'.((int) ($member['follow_me'] ?? 1) === 1 ? ' checked' : '').'> <span><strong>'
             .h(t('fw_me_label')).'</strong><small>'.h(t('fw_me_help')).'</small></span></label></fieldset>';
     }
     // "My week" in the own AntiFake data

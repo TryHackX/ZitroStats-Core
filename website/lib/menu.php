@@ -219,11 +219,22 @@ function panel_home(): string
     return !all_servers_view() && panel_climb(server_id()) ? '' : (menu_short() ? 'system' : 'servers');
 }
 
-// An admin's way from a player's profile to the account of AntiFake it is tied to (pages/antifake.php).
-function panel_antifake_button(int $sid, int $pid): string
+// An admin's way from a player's profile to the account of AntiFake it is tied to (pages/antifake.php). $number: with the number of
+// that account, which is another one than the number of the profile - the one /checkp and the others take.
+function panel_antifake_button(int $sid, int $pid, bool $number = false): string
 {
     if (!is_admin() || (string) cfg('antifake_file', '') === '') return '';
-    return '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'admin', 'a' => 'afaccount', 'ps' => $sid, 'pp' => $pid])) . '">' . site_icon('af_overview') . h(t('af_open_account')) . '</a>';
+    $no = '';
+    if ($number) {
+        require_once __DIR__ . '/antifake_query.php';
+        try {
+            $accounts = af_profile_accounts($sid, $pid);
+            if (count($accounts) === 1) $no = ' #' . af_no((int) $accounts[0]['id']);
+        } catch (Throwable $e) {
+            // the pages of AntiFake say what is wrong with its database
+        }
+    }
+    return '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'admin', 'a' => 'afaccount', 'ps' => $sid, 'pp' => $pid])) . '">' . site_icon('af_overview') . h(t('af_open_account') . $no) . '</a>';
 }
 
 // The packages of the players' maps that wait for a decision: [server => how many], only what is above 0
@@ -432,7 +443,7 @@ function admin_tabs(string $on): void
         }
         echo $folds ? '</details>' : '</div>';
     }
-    // the way out of the panel, under its menu (the player signed in on this browser stays)
+    // the way out of the panel, always in sight under its menu (the player signed in on this browser stays)
     echo '<form method="post" class="admin-logout" action="' . h(url(['p' => 'logout'])) . '">' . csrf_field()
         . '<input type="hidden" name="scope" value="admin"><button type="submit" class="admin-side-link">' . site_icon('signout')
         . '<span class="admin-side-text">' . h(t('adm_logout')) . '</span></button></form>';

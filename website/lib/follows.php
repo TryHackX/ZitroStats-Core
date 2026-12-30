@@ -445,7 +445,7 @@ function follows_account_tab(array $viewer): void
         $on = follow_beaten_on($viewer['member'] ?? null);
         echo '<section class="card"><form method="post" class="fw-beaten-form" data-ml data-fw-auto action="' . h(url(['p'=>'community'])) . '">' . csrf_field()
             . '<input type="hidden" name="op" value="beaten"><input type="hidden" name="back" value="' . $here . '">'
-            . '<label class="check"><input type="checkbox" name="on" value="1"' . ($on ? ' checked' : '') . '> <span><strong>' . h(t('fw_beaten_label')) . '</strong><small>'
+            . '<label class="check switch"><input type="checkbox" name="on" value="1"' . ($on ? ' checked' : '') . '> <span><strong>' . h(t('fw_beaten_label')) . '</strong><small>'
             . h(t('fw_beaten_help')) . '</small></span></label><button type="submit" class="btn small fw-save">' . site_icon('save') . h(t('fw_save')) . '</button></form></section>';
     }
     $rows = rows('SELECT server_id, profile_id, name, what FROM zs_web_follows WHERE owner=UNHEX(?) ORDER BY name, server_id, profile_id', [$owner]);

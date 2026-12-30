@@ -35,7 +35,7 @@
 .policy-fields legend { padding: 0; margin-bottom: .5rem; font-weight: 650; }
 .policy-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr)); gap: .5rem; }
 .policy-choice { display: flex; align-items: center; gap: .55rem; min-height: 2.8rem; padding: .5rem .75rem; border: 1px solid var(--line); border-radius: .5rem; cursor: pointer; }
-.policy-choice input { margin: 0; width: 1rem; height: 1rem; accent-color: var(--accent); }
+.policy-choice input { margin: 0; }
 .policy-choice:has(:checked) { border-color: var(--accent); background: color-mix(in srgb,var(--accent) 9%,var(--card)); }
 .policy-choice:focus-within { outline: 2px solid var(--link); outline-offset: 2px; }
 .policy-fields:disabled .policy-choice { cursor: default; }
@@ -265,7 +265,8 @@
 .admin-shell { display:grid; grid-template-columns:15rem minmax(0, 1fr); gap:1.75rem; align-items:start; }
 .admin-body { min-width:0; }
 .admin-body > h1:first-child, .admin-body > :first-child h1 { margin-top:0; }
-.admin-side { position:sticky; top:4.25rem; max-height:calc(100vh - 5.5rem); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin;
+/* as long as the window at most, at the top of the page too (the menu begins 8.25rem down there); panel.js gives it the exact room */
+.admin-side { position:sticky; top:4.25rem; max-height:calc(100vh - 9rem); overflow-y:auto; overscroll-behavior:contain; scrollbar-width:thin; scroll-padding-block-end:4rem;
   padding:.75rem .55rem; background:var(--card); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
 .admin-side-list { display:grid; gap:.9rem; }
 .admin-side-group { display:grid; gap:.1rem; }
@@ -288,6 +289,10 @@ summary.admin-side-label > .fa-chevron-down { margin-inline-start:auto; font-siz
 details[open] > summary.admin-side-label > .fa-chevron-down { transform:rotate(180deg); }
 details[open] > summary.admin-side-label > .tab-count { display:none; }
 .admin-side-list:has(details.admin-side-group) { gap:.6rem; }
+/* the way out under the menu, in sight while the menu above it scrolls; it looks like the one of an account */
+.admin-logout { position:sticky; bottom:-.75rem; margin:0 -.55rem -.75rem; padding:.5rem .55rem .6rem; border-top:1px solid var(--line); background:var(--card); }
+.admin-logout button { width:100%; justify-content:flex-start; border-color:transparent; background:none; box-shadow:none; color:var(--dim); font-weight:500; text-align:start; }
+.admin-logout button:hover { color:var(--bad); background:color-mix(in srgb, var(--bad) 8%, transparent); }
 
 /* every heading of the panel: its icon, its words and the server, spaced alike */
 .admin-body h1 { display:flex; align-items:center; flex-wrap:wrap; gap:.15rem .6rem; }
@@ -298,6 +303,7 @@ details[open] > summary.admin-side-label > .tab-count { display:none; }
 @media (max-width:62rem) {
   .admin-shell { grid-template-columns:minmax(0, 1fr); gap:1rem; }
   .admin-side { position:static; max-height:none; overflow:visible; padding:.35rem; }
+  .admin-logout { position:static; margin:0; padding:0; border:0; background:none; }
   .admin-side-list { grid-template-columns:repeat(auto-fit, minmax(13rem, 1fr)); gap:.75rem; padding:.4rem .2rem .2rem; }
   .admin-side.js .admin-side-toggle { display:flex; align-items:center; justify-content:flex-start; gap:.65rem; width:100%; min-height:2.75rem; padding:.45rem .75rem; border:0; background:none; box-shadow:none; font-weight:600; text-align:left; }
   .admin-side.js .admin-side-toggle > .fa-chevron-down { margin-inline-start:auto; color:var(--dim); font-size:.8em; transition:transform .15s; }
@@ -335,7 +341,30 @@ details[open] > summary.admin-side-label > .tab-count { display:none; }
 .cm-mod small { white-space:nowrap; }
 .cm-empty { display:flex; align-items:center; gap:.6rem; margin:0 0 1rem; padding:.7rem .85rem; border:1px dashed var(--line); border-radius:.6rem; color:var(--dim); }
 .cm-empty > .fa-solid { margin:0; }
+.cm-staff { grid-template-columns:repeat(auto-fill, minmax(min(100%, 30rem), 1fr)); }
+.cm-staff li { flex-wrap:wrap; }
+.cm-staff .cm-mod { flex:1 1 15rem; }
+.cm-staff .cm-mod > span:first-of-type { display:grid; min-width:0; }
+.cm-mod-does { display:flex; flex-wrap:wrap; gap:.4rem; }
+.cm-role { margin-left:auto; padding:.05rem .5rem; border:1px solid var(--line); border-radius:99px; color:var(--dim); font-size:.8rem; font-weight:600; }
+.cm-role.admin { border-color:var(--accent); color:var(--accent); }
+.cm-by-profile { margin-top:1rem; padding-top:.8rem; border-top:1px solid var(--line); }
+.cm-by-profile summary { width:max-content; max-width:100%; color:var(--dim); cursor:pointer; font-size:.9375rem; }
+.cm-by-profile .cm-grant { padding-top:0; border-top:0; }
+.cm-matrix { width:100%; border-collapse:collapse; }
+.cm-matrix th, .cm-matrix td { padding:.55rem .6rem; border-bottom:1px solid var(--line); text-align:left; vertical-align:middle; }
+.cm-matrix thead th:not(:first-child), .cm-matrix td { width:7.5rem; text-align:center; }
+.cm-matrix thead th { color:var(--dim); font-size:.875rem; }
+.cm-matrix tbody th { font-weight:400; }
+.cm-matrix tbody th b { display:block; font-weight:600; }
+.cm-matrix tbody th small { display:flex; flex-wrap:wrap; gap:.1rem .55rem; margin-top:.15rem; color:var(--dim); }
+.cm-matrix code { padding:0; background:none; color:inherit; font-size:.8125rem; }
+.cm-matrix .cm-script th { padding-top:1.1rem; color:var(--dim); font-size:.8125rem; font-weight:700; letter-spacing:.04em; text-transform:uppercase; }
+.cm-matrix tbody:first-of-type .cm-script th { padding-top:.6rem; }
+.cm-matrix tr:not(.cm-script):hover > * { background:var(--bg); }
+.cm-matrix td label { display:inline-flex; margin:0; }
 .cm-grant { grid-template-columns:minmax(10rem, 16rem) minmax(12rem, 1fr) auto; align-items:end; gap:.75rem; padding-top:1rem; border-top:1px solid var(--line); }
+.cm-grant:has(.cm-steam) { grid-template-columns:minmax(14rem, 1fr) minmax(9rem, 13rem) auto; }
 .cm-grant select, .cm-grant input { width:100%; min-width:0; }
 .cm-grant button { min-height:2.35rem; }
 .cm-settings-form { display:block; }
@@ -353,7 +382,6 @@ details[open] > summary.admin-side-label > .tab-count { display:none; }
 .cm-rights .cm-switches { grid-template-columns:repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap:.35rem 1.5rem; }
 .cm-rights .cm-switches label { margin:0; padding:.4rem .55rem; border-radius:6px; font-size:.9375rem; }
 .cm-rights .cm-switches label.check:hover { background:var(--bg); }
-.cm-rights [name="mod_packs"] { accent-color:var(--accent-fill); }
 .cm-rights .cm-inline { display:flex; align-items:center; gap:.7rem; color:var(--ink); }
 .cm-rights .cm-inline input { width:5.5rem; min-width:0; }
 .cm-rights .cm-group:has([name="mod_packs"]:not(:checked)) [data-needs], .cm-rights .cm-group:has([name="mod_packs_yes"]:not(:checked)) [data-needs="mod_packs_yes"],
@@ -369,7 +397,10 @@ details[open] > summary.admin-side-label > .tab-count { display:none; }
 @media (max-width:48rem) {
   .cm-group { grid-template-columns:minmax(0, 1fr); gap:.85rem; }
   .cm-fields { grid-template-columns:repeat(auto-fill, minmax(8.5rem, 1fr)); gap:.75rem; }
-  .cm-grant { grid-template-columns:minmax(0, 1fr); }
+  .cm-grant, .cm-grant:has(.cm-steam) { grid-template-columns:minmax(0, 1fr); }
+  .cm-matrix th, .cm-matrix td { padding:.5rem .2rem; }
+  .cm-matrix thead th:not(:first-child), .cm-matrix td { width:4.3rem; }
+  .cm-matrix thead th { font-size:.8125rem; }
   .cm-grant button, .cm-save button { width:100%; }
   .cm-heading .btn { flex:1 1 auto; }
 }
@@ -524,9 +555,7 @@ table.list tbody tr.data-picked { background:color-mix(in srgb, var(--accent) 9%
 }
 table.list tbody tr.data-current { background:color-mix(in srgb, var(--accent) 7%, transparent); }
 
-/* the panel: the logout under its menu */
-.admin-logout { margin:.6rem 0 0; }
-.admin-logout button { width:100%; justify-content:flex-start; gap:.5rem; display:flex; align-items:center; }
+
 .chat-lines td.chat-text { overflow-wrap:anywhere; max-width:36rem; }
 .chat-mute-form { display:flex; flex-wrap:wrap; align-items:center; gap:.35rem; margin:0; }
 .chat-mute-form select { width:auto; }

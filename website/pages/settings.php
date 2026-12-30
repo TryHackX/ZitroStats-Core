@@ -95,7 +95,7 @@ function admin_settings(): void
     echo '</select></label></div>';
     // the downloads of the tab (one map with its files, the whole collection streamed as one ZIP)
     echo '<fieldset class="settings-downloads"><legend>' . h(t('allmaps_downloads')) . '</legend>'
-        . '<label class="check"><input type="checkbox" name="downloads" value="1"' . ($s['downloads'] ? ' checked' : '') . '> ' . h(t('allmaps_downloads_one')) . '</label>'
+        . '<label class="check switch"><input type="checkbox" name="downloads" value="1"' . ($s['downloads'] ? ' checked' : '') . '> ' . h(t('allmaps_downloads_one')) . '</label>'
         . '<div class="limit-grid"><label>' . h(t('allmaps_pack_offer')) . '<select name="pack">';
     foreach (ALLMAPS_PACKS as $pack) echo '<option value="' . $pack . '"' . ($s['pack'] === $pack ? ' selected' : '') . '>' . h(t('allmaps_pack_opt_' . $pack)) . '</option>';
     echo '</select></label><label>' . h(t('allmaps_pack_parallel')) . '<input type="number" name="pack_parallel" min="1" max="4" required value="' . (int) $s['pack_parallel'] . '"></label>'
@@ -189,7 +189,7 @@ function webchat_settings_card(array $target): void
         . '<p class="dim">' . h(t('webchat_help')) . '</p>'
         . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field()
         . '<input type="hidden" name="action" value="webchat">'
-        . '<label class="check"><input type="checkbox" name="on" value="1"' . ($w['on'] ? ' checked' : '') . '> ' . h(t('webchat_on')) . '</label>'
+        . '<label class="check switch"><input type="checkbox" name="on" value="1"' . ($w['on'] ? ' checked' : '') . '> ' . h(t('webchat_on')) . '</label>'
         . '<div class="limit-grid">';
     foreach (WEBCHAT_LIMITS as $key => [, $low, $high]) {
         echo '<label>' . h(t('webchat_' . $key)) . '<input type="number" name="' . $key . '" min="' . $low . '" max="' . $high . '" required value="' . (int) $w[$key] . '"></label>';
@@ -208,7 +208,7 @@ function times_settings_card(array $target): void
         . '<p class="dim">' . h(t('times_help')) . '</p>'
         . '<form method="post" class="form settings-form" action="' . h(url($target)) . '">' . csrf_field()
         . '<input type="hidden" name="action" value="times">'
-        . '<label class="check"><input type="checkbox" name="sec_tip" value="1"' . (sec_tips_on() ? ' checked' : '') . '> <span>' . h(t('times_sec_tip')) . '</span></label>'
+        . '<label class="check switch"><input type="checkbox" name="sec_tip" value="1"' . (sec_tips_on() ? ' checked' : '') . '> <span>' . h(t('times_sec_tip')) . '</span></label>'
         . '<fieldset class="settings-choice"><legend>' . h(t('times_last_record')) . '</legend>';
     foreach (LAST_RECORD_MODES as $m) {
         echo '<label class="check"><input type="radio" name="last_record" value="' . $m . '"' . ($m === $mode ? ' checked' : '') . '> '

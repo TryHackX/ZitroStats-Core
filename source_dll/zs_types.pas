@@ -8,8 +8,8 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.30.0';
-  ZS_API_VERSION = 31;
+  ZS_VERSION_STR = '7.32.0';
+  ZS_API_VERSION = 32;
 
   MAX_PLAYERS = 32;
   MAX_STRING_LEN = 64;

@@ -328,6 +328,57 @@ begin
   PutLists(L, 1);
 end;
 
+{ [Rights]: the people of the website's panel, each with the commands their role may use, as they are there (StaffSet) }
+procedure TMirrorThread.ReadStaff;
+const
+  STAFF_MAX = 500;
+var
+  C: TMyCursor;
+  Rows: TStaffRows;
+  Print: AnsiString;
+  n: LongInt;
+begin
+  Rows := nil;
+  Print := '=';
+  C := FConn.Open('SELECT steam_id64, role, commands FROM zs_web_staff ORDER BY steam_id64 LIMIT ' + IntToStr(STAFF_MAX));
+  try
+    while C.Next do
+    begin
+      n := Length(Rows);
+      SetLength(Rows, n + 1);
+      Rows[n].Steam := C.Str(0);
+      Rows[n].Admin := C.Str(1) = 'admin';
+      Rows[n].Words := C.Str(2);
+      Print := Print + C.Str(0) + #9 + C.Str(1) + #9 + C.Str(2) + #10;
+    end;
+  finally
+    C.Free;
+  end;
+  if Print = FStaffPrint then
+    Exit;
+  FStaffPrint := Print;
+  EnterCriticalSection(FLock);
+  try
+    FStaff := Rows;
+    FStaffNew := True;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
+function TMirrorThread.TakeStaff(out Rows: TStaffRows): Boolean;
+begin
+  EnterCriticalSection(FLock);
+  try
+    Result := FStaffNew;
+    Rows := FStaff;
+    FStaff := nil;
+    FStaffNew := False;
+  finally
+    LeaveCriticalSection(FLock);
+  end;
+end;
+
 procedure TMirrorThread.PutLists(const L: TWebMapLists; State: LongInt);
 begin
   EnterCriticalSection(FLock);

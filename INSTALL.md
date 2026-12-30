@@ -1,4 +1,4 @@
-# ZitroStats 7.30.0 installation and upgrade guide
+# ZitroStats 7.32.1 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -152,6 +152,53 @@ Start the game server once before this, so that it makes its tables.
 - **E-mails.** Set the sender in **Admin → Mail** and send a test. [E-mails](website/README.md#e-mails) says what your domain needs, so that they do not end in spam.
 - **Menu.** The menu of the website is short. **Admin → Site features → Menu of the website** brings the full one back.
 - **Robots.** `robots.txt` counts only in the root folder of a domain. For a website in a subfolder copy it there and put the subfolder in front of its paths.
+
+### Installing from a script
+
+A script of your own can run the installers without a question. It sets up a server the way you choose, or like another server you have.
+
+1. **The passwords** come from a JSON file, one for all the commands: `--answers /root/zitrostats.json`. On Linux only the user who runs the installer may read it (`chmod 600`). `--answers -` takes the same text from standard input.
+
+   ~~~json
+   {
+     "game_database_password": "CHANGE_ME",
+     "website_database_password": "CHANGE_ME",
+     "panel_admin": "Admin",
+     "panel_password": "CHANGE_ME"
+   }
+   ~~~
+
+   Add `database_admin_password` when the administrator of the database signs in with a password, and `antifake_panel_password`, `antifake_worker_password` and `antifake_reader_password` for [AntiFake in the panel](#antifake-in-the-admin-panel). When an answer is missing, the command stops and names it.
+2. **The settings of the game:** `install.py game --settings <file>` starts with a `settings.ini` of yours, the whole file of another server or a few lines of one. `--set <Section.Key>=<value>` gives one value and can be repeated; keep passwords out of it, because the list of processes shows them. The number of the server, its mode and the database always come from the options of the command. The `install.py` of AntiFake Extended knows `--settings` and `--set` from version 2.8.0 on.
+3. **The settings of the panel:** `install.py web --panel-settings <folder>` takes over what the panel of another website saved: the look, the switches, the rights of moderators and admins, the mail server, the music and the sounds. Give it the private data folder of that website, or a copy of it.
+
+An example for Debian, as root, with MariaDB on the same machine. The releases are extracted in `/root/zitrostats` and `/root/antifake`, the files of the old server stand in `/root/old`. The website needs the tables the game makes at its first start, so the script tries it again for two minutes:
+
+~~~sh
+#!/bin/sh
+set -e
+server=/srv/soldat/climb
+base="--database soldat_stats --db-socket /run/mysqld/mysqld.sock --answers /root/zitrostats.json"
+
+python3 /root/antifake/install.py $server --settings /root/old/antifake.ini
+python3 /root/zitrostats/install.py game $server --mode climb --server-id 1 --mysql-primary --live \
+    --db-setup create --settings /root/old/zitrostats.ini --set Messages.WebsiteUrl=https://stats.example.org $base
+sed -i 's/^Scripting=.*/Scripting=1/; s/^AllowDlls=.*/AllowDlls=1/' $server/server.ini
+systemctl start soldat-climb
+
+tries=0
+until python3 /root/zitrostats/install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb \
+    --data-dir /var/lib/zitrostats/web --assets $server --public-url https://stats.example.org \
+    --panel-settings /root/old/panel --db-setup existing $base
+do
+    tries=$((tries + 1)); [ $tries -lt 12 ] || exit 1
+    sleep 10
+done
+chgrp -R www-data /var/lib/zitrostats/web /var/www/soldatstats/config.php /var/www/soldatstats/admins.php
+chmod 2770 /var/lib/zitrostats/web
+~~~
+
+A command ends with 0 only when its work is done. What stays for your script: the service of the game, the virtual host, the [services beside the website](#services-beside-the-website) and the [map rotation](#map-rotation-and-map-packages).
 
 ### Prepare SQL manually
 
@@ -327,6 +374,9 @@ Go through every row that names a version newer than the one you have now.
 | 7.28.0 | A player Steam has not confirmed yet watches as a spectator; only after `[Identity] SteamSpectatorSeconds` (60, a new line) without an answer they may play on an account apart, which neither wins nor loses points. After `/login` or Steam's answer a player goes silently into the team they tried to join. The e-mail of `/forgotpass` has a button for a page that sets the new password, and the account on the website changes it too: update the website, the game and the worker of the map rotation together (steps 5 and 6). The move of an account without Steam into the Steam profile is confirmed with an e-mail now: without **Admin → Mail** or a confirmed address an admin joins the two. Of the points of joined accounts the better result counts, not the sum. |
 | 7.29.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6), and run `tools/community.sql` and `tools/tele.sql` again: the first adds the counters of the map list of a server, the second the requests for nade maps. The worker sends the random order of the game now. The chat of a server stands on the website only with `[MySQL] WebLiveChat = 1` in its `settings.ini`. Servers with shared map files have one upload rule from now on, the one of the server with the lowest ID: check it in **Admin → Servers**. |
 | 7.30.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6), and run `tools/community.sql` again: it adds the place for the answers of the commands typed in the chat. The players can type the commands of the game in the chat of the website from now on; `[MySQL] WebCommands` in `settings.ini` says which: `1` those of the players (also without the line), `2` those of the admins too, `0` none. The worker makes the folder `commands` in the exchange by itself. AntiFake Extended answers there from 2.7.0 on (`[Website] WebCommands`); update it after ZitroStats. |
+| 7.31.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6): the words Tab suggests in the chat of the website and the choice of a page come from the library, and an older worker does not pass the page on. For the commands of AntiFake Extended both need its version 2.7.1. |
+| 7.32.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6), and run `tools/community.sql` with the website's rights again: it adds the table of the moderators and admins by SteamID. Moderators who sign in with Steam keep their role and have the commands of the card **Commands of the admins** in the game too, so look at its switches (as installed all of them are off for moderators). Without a website, `[Rights]` in `settings.ini` names the people and their commands. With [AntiFake in the panel](#antifake-in-the-admin-panel) run `install.py antifake` again: the list of the last visitors finds the profile of a player without Steam by the computer from now on, and its worker needs the right to compare them. The commands of AntiFake Extended follow the rights from its version 2.8.0 on. |
+| 7.32.1 | The website and the installer alone: from 7.32.0 do step 5 for the website, the games go on. A script can run the installer without questions now ([Installing from a script](#installing-from-a-script)). |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 

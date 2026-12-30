@@ -41,6 +41,7 @@ begin
   FEngineSession[S] := LongInt(E.Serial);
   LiveResetSlot(Live, S);
   ClearExtra(Extra[S]);
+  StaffForget(S);
   ClimbForget(S);
   ForgetWatcher(S);
   { a new player in the slot has not voted for the map vote that runs }
@@ -149,6 +150,7 @@ begin
   end;
   LiveResetSlot(Live, S);
   ClearExtra(Extra[S]);
+  StaffForget(S);
   { whoever takes the slot next did not play this survival round }
   Match.RoundIn[S] := False;
   RoundLeft;
@@ -216,7 +218,11 @@ begin
   case E.I[0] of
     0: { Steam confirmed the player }
       if CheckDuplicate(E.Slot, 'Steam account', Cfg.DuplicateSteam, 3, E.S1) then
+      begin
         Identity.SteamAuth(E.Slot, E.S1);
+        Extra[E.Slot].SteamSaid := NormalizeSteam(E.S1) <> '';
+        StaffSlot(E.Slot);
+      end;
     STEAM_NAMED, STEAM_THERE: { the player's game named the account, Steam has not answered }
       Identity.SteamNamed(E.Slot, E.S1, E.I[0] = STEAM_THERE);
   else { refused }

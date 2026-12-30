@@ -221,9 +221,9 @@ function ZS_Get_Version(): PChar;
 external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
-  ZS_API_VERSION = 31;
+  ZS_API_VERSION = 32;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.30.0';
+  ZS_SCRIPT_VERSION = '7.32.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;

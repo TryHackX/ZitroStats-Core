@@ -166,6 +166,14 @@ document.addEventListener('DOMContentLoaded', function () {
         try { localStorage.setItem('zs-panel-groups', JSON.stringify(kept)); } catch (ignored) {}
       });
     });
+    // the menu ends in the window whatever stands above it (a note pushes it down), and takes the room a scrolled page gives
+    var beside = matchMedia('(min-width:62.01rem)'), rest = parseFloat(getComputedStyle(adminSide).top) || 0;
+    var fit = function () {
+      adminSide.style.maxHeight = beside.matches ? Math.max(240, innerHeight - Math.max(rest, adminSide.getBoundingClientRect().top) - 14) + 'px' : '';
+    };
+    fit();
+    addEventListener('scroll', fit, {passive: true});
+    addEventListener('resize', fit);
     // the open page in sight in a list longer than the window
     var openLink = adminSide.querySelector('.admin-side-link.on');
     if (openLink && openLink.offsetTop + openLink.offsetHeight > adminSide.clientHeight) {

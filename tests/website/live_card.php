@@ -43,6 +43,7 @@ function site_state_path(string $f): string { return sys_get_temp_dir() . '/zs-n
 function community_map_name(int $sid, string $map): ?string { return $map; }
 function community_list_heart(...$a): string { return '<heart>'; }
 function list_add_button(...$a): string { return '<plus>'; }
+function map_acts(string $heart, string $plus): string { return $heart . $plus; }
 function rating_widget(...$a): string { return '<stars>'; }
 function map_list_scores(...$a): array { return ['war_a' => [2 => [16, 2]]]; }
 function rating_table_stars(int $n, ?float $mean, string $url): string { return "<average $n $mean>"; }

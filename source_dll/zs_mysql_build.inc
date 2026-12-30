@@ -278,6 +278,7 @@ var
   Names: TStringArray;
   Sums, Counts: TIntArray;
   Lists: TWebMapLists;
+  Staff: TStaffRows;
 begin
   { the map votes of the website, read again by the thread }
   if (Mirror <> nil) and Mirror.TakeRatings(Names, Sums, Counts) then
@@ -289,6 +290,8 @@ begin
     E.WebListsState := State;
     E.WebListsTime := Now;
   end;
+  if (Mirror <> nil) and Mirror.TakeStaff(Staff) then
+    E.StaffSet(Staff);
   { data/climb-teles.txt was lost: the set decisions again }
   if (Mirror <> nil) and E.TeleTakeRebuild then
     Mirror.AskTeleRows;
@@ -357,6 +360,7 @@ begin
   Batch.ReadDecisions := True;
   Batch.ReadLists := E.Cfg.MapVoteEnabled and (E.Cfg.MapVoteCommands and MVC_LISTS <> 0);
   Batch.ListsEpoch := E.ConfigReloads;
+  Batch.ReadStaff := E.Cfg.StaffFromWebsite;
   Batch.SendPM := E.Cfg.MatrixEnabled;
   KeyVersion := E.DB.KeyVersion;
   PMVersion := E.DB.PM.KeyVersion;

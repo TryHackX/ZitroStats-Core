@@ -976,6 +976,12 @@ function list_add_button(int $sid, string $map, string $class = '', bool $guests
         . h(url($pick)) . '" aria-haspopup="dialog" title="' . h($label) . '" aria-label="' . h($label . ': ' . $map) . '">' . list_plus_icon() . '</a></span>';
 }
 
+// The heart and the "+" beside a map: one group in every place, so that they stand alike (style.css .map-acts)
+function map_acts(string $heart, string $plus): string
+{
+    return $heart . $plus === '' ? '' : '<span class="map-acts">' . $heart . $plus . '</span>';
+}
+
 // The inside of the dialog and of the page of the choice: the heart, the member's lists of this server with the map
 // or without it, their pins, and a new list. Every row is a form of its own (POST p=community): the dialog sends
 // them with fetch and draws the answer again, the page sends them as they are and comes back.

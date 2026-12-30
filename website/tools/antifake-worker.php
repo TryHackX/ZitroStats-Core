@@ -2,7 +2,7 @@
 // the background worker of AntiFake Extended. It reads the shared database of the game
 // servers on one connection that only reads (zs_af_reader: af_db_*, af_web_servers) and writes the website's tables on
 // another (zs_af_worker: the index afx_*, the archive afa_*, the public set zs_afpub_*, and reads five columns of
-// zs_players). It never loads the website's config.php and never reads its data_dir: its own file (JSON or PHP
+// zs_players and the hashes of the computers in zs_account_*). It never loads the website's config.php and never reads its data_dir: its own file (JSON or PHP
 // returning an array, readable only by its user) comes from the environment ZS_AF_WORKER_CONFIG or --config, and the
 // switches of the panel come as jobs in afx_jobs. Run it as its own user, never as root:
 //   php tools/antifake-worker.php --loop --quiet --max-seconds=3600   the service (tools/zitrostats-antifake.service)

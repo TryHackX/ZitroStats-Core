@@ -72,8 +72,20 @@ function admin_community(): void
                     community_save(mod_rights_posted(isset($_POST['default'])) + community_settings());
                     flash('ok', t('cm_rights_saved'));
                     $anchor = '#rights';
+                } elseif ($action === 'commands') {
+                    $values = staff_posted(isset($_POST['default'])) + community_settings();
+                    community_save($values);
+                    staff_sync($values);
+                    flash('ok', t('cm_commands_saved'));
+                    $anchor = '#commands';
                 } elseif ($action === 'grant') {
                     flash('ok', community_grant((int) post_str('sid', 9), post_str('profile', 64)));
+                    $anchor = '#moderators';
+                } elseif ($action === 'staff') {
+                    flash('ok', staff_add(post_str('steam', 120), post_str('role', 12)));
+                    $anchor = '#moderators';
+                } elseif ($action === 'revoke' && post_str('steam', 20) !== '') {
+                    flash('ok', t('cm_revoked', staff_remove(post_str('steam', 20))));
                     $anchor = '#moderators';
                 } elseif ($action === 'revoke') {
                     $id = post_str('m', 10);
@@ -130,30 +142,8 @@ function admin_community(): void
     // the requests and the notifications have their own tables (tools/community.sql)
     if (!requests_ready() || !has_table('zs_web_notifications')) echo '<p class="note">' . h(t('cm_requests_missing')) . ' <code>python3 install.py grants …</code></p>';
     echo '</section>';
-    // moderators: the list, then one row to make another
-    $mods = rows("SELECT id, display, home_sid, home_pid FROM zs_web_members WHERE role='moderator' ORDER BY display");
-    $servers = registered_servers();
-    echo '<section class="card" id="moderators"><h2>' . site_icon('moderate') . h(t('cm_moderators')) . ($mods ? '<span class="tab-count">' . count($mods) . '</span>' : '')
-        . '</h2><p class="dim small cm-lead">' . h(t('cm_moderators_help')) . '</p>';
-    if ($mods) {
-        echo '<ul class="cm-mods">';
-        foreach ($mods as $m) {
-            $sid = (int) $m['home_sid'] ?: server_id();
-            echo '<li><span class="cm-mod">' . site_icon('account') . '<a href="' . h(url(['s'=>$sid, 'p'=>'player', 'id'=>(int) $m['home_pid']])) . '">' . h((string) $m['display']) . '</a>'
-                . '<small class="dim">' . h($servers[$sid]['name'] ?? '#' . $sid) . '</small></span>'
-                . '<form method="post" action="' . h(url($target)) . '" data-confirm="' . h(t('cm_revoke_confirm', (string) $m['display'])) . '">' . csrf_field()
-                . '<input type="hidden" name="action" value="revoke"><input type="hidden" name="m" value="' . (int) $m['id'] . '">'
-                . '<button type="submit" class="small bad">' . site_icon('reject') . h(t('cm_revoke')) . '</button></form></li>';
-        }
-        echo '</ul>';
-    } else {
-        echo '<p class="cm-empty">' . site_icon('moderate') . h(t('cm_no_mods')) . '</p>';
-    }
-    echo '<form method="post" class="form cm-grant" action="' . h(url($target)) . '">' . csrf_field() . '<input type="hidden" name="action" value="grant">'
-        . '<label>' . h(t('list_server')) . '<select name="sid">';
-    foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === server_id() ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
-    echo '</select></label><label>' . h(t('cm_profile')) . '<input name="profile" required maxlength="64" placeholder="' . h(t('cm_profile_ph')) . '"></label>'
-        . '<button type="submit" class="primary">' . site_icon('add') . h(t('cm_grant')) . '</button></form></section>' . mod_rights_card(url($target));
+    // the moderators and the admins, the commands of the game they have, and what the moderators may do on the website
+    echo staff_card(url($target)) . staff_commands_card(url($target)) . mod_rights_card(url($target));
     // settings: one row per group, what it does at the left and its switches and fields at the right
     $s = community_settings();
     $ranges = community_ranges();
@@ -173,7 +163,7 @@ function admin_community(): void
         foreach ($fields as $key => $kind) {
             $label = h(t('set_' . $key));
             if ($kind === 'bool') {
-                $switches .= '<label class="check"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
+                $switches .= '<label class="check switch"><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . $label . '</span></label>';
             } elseif ($kind === 'servers') {
                 // a box for each server (the ratings of players only where the admin wants them)
                 // the boxes in a row of their own under the words, as the other fields (no frame of a fieldset)

@@ -22,6 +22,7 @@ const AF_GEO_PAGE = 500;
 const AF_PROFILES_EVERY = 600;       // the links to ZitroStats profiles of the accounts of the last 30 days
 const AF_PROFILES_RETRY = 60;        // ... when they could not be read
 const AF_PROFILES_DAYS = 30;
+const AF_PROFILES_RULE = 2;          // how the links are made: when it changes, those of every account are made again
 const AF_DAILY = 86400;
 const AF_TOTALS_EVERY = 60;
 const AF_STATS_EVERY = 600;
@@ -617,28 +618,31 @@ function af_index_drop(AfWork $w, int $id): void
 // ---------------- ZitroStats profiles ----------------
 
 // The profiles of the mapped ZitroStats servers, read once and kept for AF_PROFILES_EVERY seconds: by Steam account
-// (site_steam), by the key of a computer (steam_id 'H:' + md5 of the computer in capitals) and by name (any case).
+// (site_steam), by the computer (af_computer_profiles; steam_id 'H:' + md5 of the computer in capitals) and by name (any case).
 // 'failed': they could not be read. The links are then left as they are, and the state players_failed hides the list of
 // the last visitors: who hides the activity is known only by the links (af_public_state). It outlives a restart and goes
 // only when the links were made again (af_profiles_refresh).
 function af_players_snapshot(AfWork $w, bool $fresh = false): array
 {
     if (!$fresh && $w->players !== null && $w->now() - $w->playersAt < ($w->players['failed'] ? AF_PROFILES_RETRY : AF_PROFILES_EVERY)) return $w->players;
-    $snap = ['steam' => [], 'hkey' => [], 'name' => [], 'failed' => false];
+    $snap = ['steam' => [], 'hkey' => [], 'computer' => [], 'name' => [], 'failed' => false];
     try {
         $known = array_map('intval', array_column(afw_rows($w->dst, 'SELECT DISTINCT server_id FROM ' . afw_t($w, 'zs_players')), 'server_id'));
         $w->map = af_server_map($w->cfg, $w->site, $known);
         $servers = array_keys($w->map);
         $rows = $servers ? afw_rows($w->dst, 'SELECT server_id, profile_id, name, site_steam, steam_id FROM ' . afw_t($w, 'zs_players')
             . ' WHERE server_id IN (' . implode(', ', array_map('intval', $servers)) . ')') : [];
+        $plain = [];
         foreach ($rows as $r) {
             $p = [(int) $r['server_id'], (int) $r['profile_id']];
             $steam = trim((string) ($r['site_steam'] ?? ''));
             if ($steam !== '' && $steam !== '0' && $steam !== 'S0') $snap['steam'][$steam][] = $p;
+            else $plain[$p[0] . ':' . $p[1]] = $p;
             $key = (string) ($r['steam_id'] ?? '');
             if (strncmp($key, 'H:', 2) === 0) $snap['hkey'][$key][] = $p;
             $snap['name'][af_name_key((string) $r['name'])][] = $p;
         }
+        $snap['computer'] = af_computer_profiles($w, $plain);
     } catch (PDOException $e) {
         $snap['failed'] = true;
         // the servers known until now
@@ -653,14 +657,42 @@ function af_players_snapshot(AfWork $w, bool $fresh = false): array
     return $snap;
 }
 
+// The profiles without Steam ($plain, "server:profile" => [server, profile]) by the computer the game opens them on: SHA-256 of
+// 'hw:' + the computer in capitals => [[server, profile], ...]. The games that share their accounts in the database keep it there
+// (Engine mysql-primary: zs_account_aliases, and zs_account_computers for a computer the owner logged in on). null: the tables are
+// not there or the worker may not read them yet (install.py antifake). An account of Steam trusts no computer, so it is none of them.
+function af_computer_profiles(AfWork $w, array $plain): ?array
+{
+    $out = null;
+    $members = afw_t($w, 'zs_account_members');
+    foreach (['zs_account_aliases' => 'alias_key', 'zs_account_computers' => 'computer'] as $table => $key) {
+        try {
+            // the number of a profile given again after a reset: the row of the one registered last (born grows with the time)
+            $rows = afw_rows($w->dst, 'SELECT DISTINCT k.' . $key . ' AS computer, m.server_id, m.profile_id FROM ' . afw_t($w, $table) . ' k JOIN ' . $members
+                . ' m ON m.account_id = k.account_id WHERE NOT EXISTS (SELECT 1 FROM ' . $members
+                . ' n WHERE n.server_id = m.server_id AND n.profile_id = m.profile_id AND n.born > m.born)');
+        } catch (PDOException $e) {
+            // 1142, 1143: no right on the table, on a column
+            if (!af_db_missing($e) && !in_array((int) ($e->errorInfo[1] ?? 0), [1142, 1143], true)) throw $e;
+            continue;
+        }
+        $out ??= [];
+        foreach ($rows as $r) {
+            $at = $r['server_id'] . ':' . $r['profile_id'];
+            if (isset($plain[$at])) $out[strtolower((string) $r['computer'])][$at] = $plain[$at];
+        }
+    }
+    return $out;
+}
+
 function af_name_key(string $name): string
 {
     return function_exists('mb_strtolower') ? mb_strtolower($name, 'UTF-8') : strtolower($name);
 }
 
-// The profiles of one account, server by server the surest way there is: 1 by its Steam accounts; for an account
-// without Steam 2 by its computers; else 3 by the name it uses now (only to hide, never shown as a link). null: the
-// profiles cannot be read now.
+// The profiles of one account, server by server the way the game finds an account: 1 by Steam; where that gives none 2 by its
+// computers; else 3 by the name it uses now (anybody may take a name: only to hide, never shown as a link). null: the profiles
+// cannot be read now.
 function af_profiles_for(AfWork $w, int $id, array $rec, string $name): ?array
 {
     $snap = af_players_snapshot($w);
@@ -680,11 +712,12 @@ function af_profiles_for(AfWork $w, int $id, array $rec, string $name): ?array
         foreach (af_steam_forms($s) as $f) $forms[$f] = true;
     }
     foreach (array_keys($forms) as $f) $add($snap['steam'][$f] ?? [], 1);
-    if (!$forms) {
-        $hwids = [];
-        if ($rec['head']['hwid'] !== '') $hwids[] = $rec['head']['hwid'];
-        foreach ($rec['lists'][AF_KIND_COMPUTER] as $e) $hwids[] = $e['text'];
-        foreach (array_unique($hwids) as $hw) $add($snap['hkey']['H:' . md5(strtoupper(trim($hw)))] ?? [], 2);
+    $hwids = [];
+    foreach (array_merge([$rec['head']['hwid']], array_column($rec['lists'][AF_KIND_COMPUTER], 'text')) as $hw) $hwids[strtoupper(trim((string) $hw))] = true;
+    unset($hwids['']);
+    foreach (array_keys($hwids) as $hw) {
+        $add($snap['computer'][hash('sha256', 'hw:' . $hw)] ?? [], 2);
+        $add($snap['hkey']['H:' . md5((string) $hw)] ?? [], 2);
     }
     if ($name !== '') $add($snap['name'][af_name_key($name)] ?? [], 3);
     $out = [];
@@ -698,13 +731,16 @@ function af_profiles_for(AfWork $w, int $id, array $rec, string $name): ?array
 
 // Every AF_PROFILES_EVERY seconds the links of the accounts of the last 30 days are made again (a profile made
 // after the account, a Steam account linked later) - of all accounts after the profiles could not be read, the accounts
-// indexed meanwhile have none. null: they still cannot be read.
+// indexed meanwhile have none, and once after the rule or what it may read changed. null: they still cannot be read.
 function af_profiles_refresh(AfWork $w): ?int
 {
     [$now] = $w->dbNow();
     $since = gmdate('Y-m-d H:i:s', (int) af_unix($now) - AF_PROFILES_DAYS * 86400);
     $all = af_xstate($w, 'players_failed', 0) > 0;
-    if (af_players_snapshot($w, true)['failed']) return null;
+    $snap = af_players_snapshot($w, true);
+    if ($snap['failed']) return null;
+    $rule = 2 * AF_PROFILES_RULE + ($snap['computer'] === null ? 0 : 1);
+    $all = $all || af_xstate($w, 'profiles_rule', 0) !== $rule;
     $ids = array_map('intval', array_column(afw_rows($w->dst, 'SELECT id FROM afx_accounts WHERE state = 0'
         . ($all ? '' : ' AND last_played >= ?'), $all ? [] : [$since]), 'id'));
     $changed = 0;
@@ -731,6 +767,7 @@ function af_profiles_refresh(AfWork $w): ?int
         }
     }
     af_xstate_set($w, 'players_failed', 0);
+    af_xstate_set($w, 'profiles_rule', $rule);
     return $changed;
 }
 

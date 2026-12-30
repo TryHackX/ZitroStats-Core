@@ -690,6 +690,18 @@
     else Unknown;
   end;
 
+  { the SteamIDs and the names of the commands are looked at by the engine (StaffSettings) }
+  procedure ReadRights;
+  begin
+    CutComment;
+    if Key = 'admins' then C.StaffAdmins := Val
+    else if Key = 'moderators' then C.StaffModerators := Val
+    else if Key = 'commandsofadmins' then C.StaffAdminWords := Val
+    else if Key = 'commandsofmoderators' then C.StaffModWords := Val
+    else if Key = 'fromwebsite' then C.StaffFromWebsite := BoolVal(C.StaffFromWebsite)
+    else Unknown;
+  end;
+
   procedure ReadMessages;
   begin
     if Key = 'welcomeenabled' then C.WelcomeEnabled := BoolVal(C.WelcomeEnabled)

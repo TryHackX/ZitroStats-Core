@@ -1,5 +1,6 @@
 <?php
 declare(strict_types=1);
+require_once __DIR__ . '/staff.php';
 
 // The members of the community: the settings, who somebody is here, what a member shows of the profile, the limits of the
 // actions, the blocks and the log of the moderation. The favourites, the ratings and the lists of both: lib/favorites.php,
@@ -43,7 +44,7 @@ function community_defaults(): array
         // what the moderators may do (lib/rights.php): the packages of the players' maps, the rotation, the chat, the lists and
         // the commands of the game
         'mod_block'=>true, 'mod_max_days'=>7, 'mod_packs'=>false, 'mod_packs_yes'=>false, 'mod_packs_swap'=>false, 'mod_packs_no'=>false, 'mod_packs_off'=>false, 'mod_packs_del'=>false,
-        'mod_unrotate'=>false, 'mod_chat'=>true, 'mod_lists'=>true, 'mod_cmd_kick'=>false, 'mod_cmd_say'=>false, 'mod_cmd_map'=>false,
+        'mod_unrotate'=>false, 'mod_chat'=>true, 'mod_lists'=>true,
         // the players' requests (lib/requests.php), who decides them and the notifications (lib/notify.php)
         'req_rotation'=>true, 'req_unrotate'=>true, 'req_coop'=>true, 'req_day'=>10, 'req_open'=>20, 'mod_rotation'=>true, 'mod_coop'=>false, 'notify'=>true,
         // the members' lists of maps (lib/lists.php); the game reads the public ones with [MapVote] ListCommands
@@ -69,7 +70,8 @@ function community_defaults(): array
         // the members' proposals of teleports and launch pads (lib/tele.php): one daily and one open limit for
         // the kinds tele and telefix together, and the drafts a member keeps
         'tele_on'=>true, 'tele_day'=>5, 'tele_open'=>20, 'tele_drafts'=>10,
-    ];
+        // the commands of the admins the moderators and the admins by SteamID have, a switch for each group
+    ] + staff_defaults();
 }
 
 function community_ranges(): array

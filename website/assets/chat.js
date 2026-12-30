@@ -192,18 +192,35 @@
     return {inside: font >= SMALL, wrap: false, font: Math.floor(font * 10) / 10};
   }
   // the pages of a list: only of the last one, which is the one the game remembers
+  // The pages of an answer: any of them at once where the script of the game takes the page with the command (data-cmd-pages); an
+  // older one has the neighbours alone, and those of the last list only, where /zs_next goes on
   function pagerOf(item, form) {
     if (item.pages < 2) return null;
-    const words = el('span', {class: 'cmd-page'}, fill(W.page, {n: item.page, max: item.pages}));
-    if (!form || !lastList(item)) return el('span', {class: 'cmd-pager'}, words);
-    const turn = (name, label, command, off) => {
-      const b = tool(name, label, 'cmd-turn', () => ask(form, command, {into: item, as: item.admin ? 'admin' : 'player', from: b}));
-      b.disabled = off;
-      b.dataset.turn = command;
+    const any = !!form && (form.dataset.cmdPages || '').split(' ').includes(item.to), words = () => el('span', {class: 'cmd-page'}, fill(W.page, {n: item.page, max: item.pages}));
+    if (!form || (!any && !lastList(item))) return el('span', {class: 'cmd-pager'}, words());
+    const as = item.admin ? 'admin' : 'player', near = item.to === 'af' ? '/af_' : '/zs_';
+    // a page of what somebody else showed to everybody is still about them (line)
+    const go = (page, from) => ask(form, '/' + item.text.slice(1), {into: item, as, from, page, line: item.line && !item.mine ? item.line : 0});
+    const turn = (sign, label, key, page) => {
+      const b = tool(sign, label, 'cmd-turn', () => any ? go(page, b) : ask(form, near + key, {into: item, as, from: b}));
+      b.disabled = page < 1 || page > item.pages || page === item.page;
+      b.dataset.turn = key;
       return b;
     };
-    const go = item.to === 'af' ? '/af_' : '/zs_';
-    return el('span', {class: 'cmd-pager'}, turn('chevron-left', W.prev, go + 'prev', item.page <= 1), words, turn('chevron-right', W.next, go + 'next', item.page >= item.pages));
+    const prev = turn('chevron-left', W.prev, 'prev', item.page - 1), next = turn('chevron-right', W.next, 'next', item.page + 1);
+    if (!any) return el('span', {class: 'cmd-pager'}, prev, words(), next);
+    const number = el('input', {class: 'cmd-number', type: 'text', inputmode: 'numeric', autocomplete: 'off', maxlength: '6', value: item.page, 'aria-label': W.page_number, title: W.page_number, 'data-turn': 'page'});
+    number.style.setProperty('--n', String(item.pages).length);
+    const send = () => {
+      const n = parseInt(number.value, 10), page = n > 0 ? Math.min(n, item.pages) : item.page;
+      number.value = page;
+      if (page !== item.page) go(page, number);
+    };
+    number.addEventListener('focus', () => number.select());
+    number.addEventListener('change', send);
+    number.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); send(); } });
+    return el('span', {class: 'cmd-pager'}, turn('angles-left', W.first, 'first', 1), prev, el('label', {class: 'cmd-page'}, W.page_word, number, fill(W.page_of, {max: item.pages})), next,
+      turn('angles-right', W.last, 'last', item.pages));
   }
   async function copy(item, from) {
     try {
@@ -399,12 +416,12 @@
   }
   const ADMIN = ['a', 's', 'x'], RUNS = ['p', 'q', 'a', 's'];
   const FIRST = {player: ['top', 'rank', 'stats', 'wr', 'pb', 'climb', 'topo', 'topday', 'map', 'maps', 'topweapons', 'rivals', 'achievements', 'server'],
-    admin: ['players', 'say', 'map', 'nextmap', 'kick', 'ban', 'zs_status', 'climb_pending', 'searcha', 'zs_suspects']};
+    admin: ['players', 'say', 'map', 'nextmap', 'kick', 'ban', 'searchall', 'checkp', 'visits', 'climb_pending', 'zs_status', 'zs_suspects']};
   const offers = new Map();
   function offer(form) {
     const url = form.dataset.cmdList;
     if (!offers.has(url)) {
-      const asked = fetch(url, {headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(r => r.json()).then(j => Array.isArray(j.commands) ? j.commands : []);
+      const asked = fetch(url, {headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(r => r.json()).then(j => ({rows: Array.isArray(j.commands) ? j.commands : [], sets: j.sets || {}}));
       offers.set(url, asked);
       asked.catch(() => offers.delete(url));
     }
@@ -415,7 +432,9 @@
   function setup(form) {
     if (uis.has(form)) return uis.get(form);
     const input = form.elements.text, id = 'cmd-list-' + (++count);
-    const ui = {form, input, id, rows: null, shown: [], active: -1, chosen: null, listed: false, back: -1,
+    // shown: the commands of the list, active: the one of them chosen; words: those for the argument being typed, at: the one of them
+    // that stands in the field, base: what stands before it; back: how far back in the commands typed before
+    const ui = {form, input, id, rows: null, sets: {}, shown: [], active: -1, words: [], at: -1, base: '', chosen: null, listed: false, back: -1, looking: {},
       list: el('ul', {class: 'cmd-list', id, role: 'listbox', 'aria-label': W.list, hidden: true}), bar: el('div', {class: 'cmd-bar', hidden: true}), sees: el('span', {class: 'cmd-sees'}), as: null};
     ui.bar.append(ui.sees);
     if (form.dataset.cmdAdmin) {
@@ -448,12 +467,13 @@
     const all = (ui.rows || []).filter(r => r.n.includes(name));
     return all.find(r => ADMIN.includes(r.k) === admin) || all[0] || null;
   };
-  // whose command it is: "!" is always a player's; "/" what the admin chose, else what the name is
+  // whose command it is: "!" is always a player's; "/" what was chosen, else as in the game - every one of an admin is an admin's,
+  // and of a moderator ("mod") those the rights are for
   function asOf(ui, c) {
-    if (!ui.form.dataset.cmdAdmin || c.sign === '!') return 'player';
+    const rights = ui.form.dataset.cmdAdmin;
+    if (!rights || c.sign === '!') return 'player';
     if (ui.chosen) return ui.chosen;
-    const all = (ui.rows || []).filter(r => r.n.includes(c.name));
-    return all.length && all.every(r => ADMIN.includes(r.k)) ? 'admin' : 'player';
+    return rights !== 'mod' || (ui.rows || []).some(r => r.n.includes(c.name) && ADMIN.includes(r.k)) ? 'admin' : 'player';
   }
   function isPublic(ui, c) {
     const row = rowOf(ui, c.name, false);
@@ -475,67 +495,184 @@
     const send = form.querySelector('button[type=submit]');
     if (send && send.title !== W.send) { send.title = W.send; send.setAttribute('aria-label', W.send); }
     if (!ui.rows) {
-      offer(form).then(rows => { ui.rows = rows; update(ui, quiet); }, () => {});
+      offer(form).then(got => { ui.rows = got.rows; ui.sets = got.sets; update(ui, quiet); }, () => {});
       return;
     }
     if (!quiet) openList(ui, c, as);
   }
 
-  // The list of the commands over the field: those a name, another name or the words of begin with or hold what is typed; after a
-  // space the usage of the one typed
+  // The list of the commands over the field: those a name, another name or the words of begin with or hold what is typed. An admin
+  // may run them all, those of the admins come first; of two with one name the list has the one that would run
   function matches(ui, c, as) {
-    const admins = !!ui.form.dataset.cmdAdmin && c.sign === '/', q = c.name;
-    const rows = ui.rows.filter(r => ADMIN.includes(r.k) ? admins && ui.chosen !== 'player' : ui.chosen !== 'admin' || !admins);
+    const rights = c.sign === '/' ? ui.form.dataset.cmdAdmin : '', q = c.name, theirs = r => ADMIN.includes(r.k), admin = !!rights && as === 'admin';
+    const rows = ui.rows.filter(r => theirs(r) ? !!rights && ui.chosen !== 'player' : rights !== 'mod' || ui.chosen !== 'admin')
+      .filter((r, i, all) => rights === 'mod' || !admin || theirs(r) || !all.some(o => theirs(o) && o.n.includes(r.n[0])));
     if (!q) {
-      const names = admins && ui.chosen === 'admin' ? FIRST.admin : FIRST.player;
-      const first = names.map(n => rows.find(r => r.n[0] === n && ADMIN.includes(r.k) === (names === FIRST.admin))).filter(r => r && RUNS.includes(r.k)).slice(0, 8);
-      const rest = rows.filter(r => RUNS.includes(r.k) && !first.includes(r));
+      const first = (admin ? FIRST.admin : FIRST.player).map(n => rows.find(r => r.n[0] === n && theirs(r) === admin)).filter(r => r && RUNS.includes(r.k)).slice(0, 10);
+      const rest = rows.filter(r => RUNS.includes(r.k) && !first.includes(r)).sort((a, b) => admin ? theirs(b) - theirs(a) : 0);
       return first.length ? [W.popular, ...first, W.others, ...rest] : rest;
     }
     const score = r => {
       const s = r.n[0] === q ? 0 : r.n.includes(q) ? 1 : r.n[0].startsWith(q) ? 2 : r.n.some(n => n.startsWith(q)) ? 3 : q.length > 1 && r.n.some(n => n.includes(q)) ? 4
         : q.length > 2 && r.w.toLowerCase().includes(q) ? 5 : 9;
-      return s + (RUNS.includes(r.k) ? 0 : .5);
+      return s + (RUNS.includes(r.k) ? 0 : .5) + (admin && !theirs(r) ? .2 : 0);
     };
     return rows.map((r, i) => [score(r), i, r]).filter(x => x[0] < 9).sort((a, b) => a[0] - b[0] || a[1] - b[1]).map(x => x[2]);
   }
+  const badgeOf = r => {
+    const admin = ADMIN.includes(r.k), words = r.k === 'g' ? W.in_game : r.k === 'x' ? W.in_panel : admin ? W.as_admin : '';
+    return words ? el('span', {class: 'badge' + (admin && r.k !== 'x' ? ' info' : '')}, words) : null;
+  };
   function openList(ui, c, as) {
-    const found = c.ended || c.rest ? [rowOf(ui, c.name, as === 'admin')].filter(Boolean) : matches(ui, c, as);
-    ui.usage = c.ended || !!c.rest;
-    ui.shown = found.filter(r => typeof r !== 'string');
-    ui.active = -1;
-    const parts = found.map(r => {
-      if (typeof r === 'string') return el('li', {class: 'cmd-head', role: 'presentation'}, r);
-      const n = ui.shown.indexOf(r), admin = ADMIN.includes(r.k), sign = admin ? '/' : c.sign;
-      const badge = r.k === 'g' ? W.in_game : r.k === 'x' ? W.in_panel : admin ? W.as_admin : '';
-      return el('li', {role: 'option', id: ui.id + '-' + n, 'aria-selected': 'false', 'data-n': n, class: RUNS.includes(r.k) ? null : 'cannot'},
-        el('span', {class: 'cmd-use'}, el('b', null, sign + r.n[0]), r.u ? ' ' + r.u : ''), badge ? el('span', {class: 'badge' + (admin && r.k !== 'x' ? ' info' : '')}, badge) : null,
-        el('span', {class: 'cmd-what'}, r.w));
-    });
-    if (!parts.length) parts.push(el('li', {class: 'cmd-head', role: 'presentation'}, W.none_like));
-    else if (!ui.usage) parts.push(el('li', {class: 'cmd-keys', role: 'presentation', 'aria-hidden': 'true'}, W.keys));
+    const typed = typedWords(ui.input.value), row = typed && rowOf(ui, c.name, as === 'admin');
+    ui.row = row || null;
+    ui.active = ui.at = -1;
+    ui.shown = [];
+    ui.words = [];
+    ui.waits = ui.wants = false;
+    let parts;
+    if (row) parts = wordParts(ui, c, row, typed, as);
+    else {
+      const found = typed ? [] : matches(ui, c, as);
+      ui.shown = found.filter(r => typeof r !== 'string');
+      parts = found.map(r => {
+        if (typeof r === 'string') return el('li', {class: 'cmd-head', role: 'presentation'}, r);
+        const n = ui.shown.indexOf(r);
+        return el('li', {role: 'option', id: ui.id + '-' + n, 'aria-selected': 'false', 'data-n': n, class: RUNS.includes(r.k) ? null : 'cannot'},
+          el('span', {class: 'cmd-use'}, el('b', null, (ADMIN.includes(r.k) ? '/' : c.sign) + r.n[0]), r.u ? ' ' + r.u : ''), badgeOf(r), el('span', {class: 'cmd-what'}, r.w));
+      });
+      if (!parts.length) parts.push(el('li', {class: 'cmd-head', role: 'presentation'}, W.none_like));
+    }
+    if (ui.shown.length || ui.words.length) parts.push(el('li', {class: 'cmd-keys', role: 'presentation', 'aria-hidden': 'true'}, row ? W.keys_words : W.keys));
     ui.list.replaceChildren(...parts);
-    ui.list.classList.toggle('is-usage', ui.usage);
+    ui.list.classList.toggle('is-words', !!row);
     ui.list.hidden = false;
     ui.list.scrollTop = 0;
     ui.listed = true;
     ui.input.setAttribute('aria-expanded', 'true');
     ui.input.removeAttribute('aria-activedescendant');
+    // a whole word of the command is typed already: Tab goes on from there
+    const there = ui.words.findIndex(w => w.on);
+    if (there >= 0) mark(ui, ui.at = there);
   }
   function closeList(ui) {
     ui.list.hidden = true;
     ui.listed = false;
-    ui.active = -1;
+    ui.active = ui.at = -1;
+    ui.wants = false;
     ui.input.setAttribute('aria-expanded', 'false');
     ui.input.removeAttribute('aria-activedescendant');
   }
-  function move(ui, by) {
+
+  // ---------------------------------------------------------------- the words behind the name of a command
+
+  // "!topby kills;deaths 2": the words that are finished, the one being typed and the place it begins at; a name in double quotes is
+  // one word. null while the name of the command is typed
+  function typedWords(text) {
+    const m = /^\s*[!/][!/\s]*[\p{L}\p{N}_#-]+\s([\s\S]*)$/u.exec(text);
+    if (!m) return null;
+    const done = m[1].match(/"[^"]*"?|[^\s"]+/g) || [], last = done[done.length - 1] || '';
+    const now = last && (!/\s$/.test(m[1]) || /^"[^"]*$/.test(last)) ? done.pop() : '';
+    return {done, now, at: text.length - now.length};
+  }
+  // the words an argument takes: its own and those of its sets, [{v: the word, d: what it stands for}]
+  const wordsOf = (sets, slot) => [...(slot.w || []), ...(slot.s || []).flatMap(name => sets[name] || [])].map(w => Array.isArray(w) ? {v: w[0], d: w[1]} : {v: w});
+  const metrics = word => word.toLowerCase().split(/[,;]/).filter(Boolean);
+  // The arguments the next word may belong to, after the words that are there: each of those went to the first argument that takes
+  // it, and the ones before it were left out. A metric may follow a metric (m); r: the argument cannot be left out
+  function nextSlots(slots, done, sets) {
+    const own = (slot, word) => { const known = wordsOf(sets, slot).map(w => w.v); return metrics(word).every(p => known.includes(p)); };
+    const takes = (slot, word) => own(slot, word) || (slot.n && /^#?\d+$/.test(word)) || !!slot.f || !!slot.x;
+    let at = 0, used = 0;
+    for (const word of done) {
+      let i = at;
+      while (i < slots.length && !takes(slots[i], word) && (!slots[i].r || (i === at && used))) i++;
+      if (i >= slots.length) return [];
+      used = (i === at ? used : 0) + metrics(word).length;
+      if (used < (slots[i].m || 1) && own(slots[i], word)) at = i;
+      else { at = i + 1; used = 0; }
+    }
+    const open = [];
+    for (let i = at; i < slots.length; i++) {
+      const slot = {...slots[i], r: !!slots[i].r && !(i === at && used)};
+      open.push(slot);
+      if (slot.r) break;
+    }
+    return open;
+  }
+  // What may stand where the field is being typed: [{v: what goes into the field, w: the word, d: what it is, on: it stands there
+  // already}]. look() has the players and the maps, null while they are on their way
+  function offerWords(slots, typed, sets, look) {
+    const open = nextSlots(slots, typed.done, sets), words = [], seen = new Set();
+    const add = w => { if (!seen.has(w.v)) { seen.add(w.v); words.push(w); } };
+    let waits = false;
+    for (const slot of open) {
+      const cut = slot.m > 1 ? Math.max(typed.now.lastIndexOf(','), typed.now.lastIndexOf(';')) + 1 : 0, head = typed.now.slice(0, cut), q = typed.now.slice(cut).toLowerCase();
+      const had = new Set(slot.m > 1 ? [...typed.done, head].flatMap(metrics) : []), all = wordsOf(sets, slot).filter(w => !had.has(w.v));
+      // a whole word: all of them, so the next one is the one after it
+      const fit = !q || all.some(w => w.v === q) ? all : [...all.filter(w => w.v.startsWith(q)), ...(q.length > 1 ? all.filter(w => w.v.indexOf(q) > 0) : [])];
+      for (const w of fit) add({v: head + w.v, w: w.v, d: w.d || '', on: w.v === q});
+      const found = slot.f ? look(slot.f, typed.now.replace(/"/g, '')) : [];
+      if (!found) waits = true;
+      else for (const w of found) add({v: w.v, w: w.w, d: w.d || '', on: w.v === typed.now});
+    }
+    return {words, waits, now: open.length ? open[0].g : -1};
+  }
+  const looked = new Map();
+  // the players or the maps whose names hold $q, from the website (p=webcmd&find=): null while they are on their way
+  function look(ui, as, what, q) {
+    const to = new URL(ui.form.dataset.cmds, location.href);
+    for (const [key, value] of [['find', what], ['q', q], ['to', ui.row.af ? 'af' : ''], ['as', as === 'admin' ? as : '']]) if (value) to.searchParams.set(key, value);
+    const there = looked.get(to.href), text = ui.input.value;
+    if (there && Date.now() - there.t < 60000) return there.found;
+    clearTimeout(ui.looking[what]);
+    ui.looking[what] = setTimeout(() => fetch(to, {headers: {Accept: 'application/json'}, credentials: 'same-origin'}).then(asJson, () => ({})).then(j => {
+      looked.set(to.href, {t: Date.now(), found: Array.isArray(j.found) ? j.found : []});
+      if (!ui.listed || ui.input.value !== text) return;
+      const wants = ui.wants;
+      openList(ui, parse(text), as);
+      // Tab came before them
+      if (wants && ui.words.length) putWord(ui, 0);
+      else ui.wants = wants && ui.waits;
+    }), q ? 150 : 0);
+    return null;
+  }
+  function wordParts(ui, c, row, typed, as) {
+    const {words, waits, now} = offerWords(row.a || [], typed, ui.sets, (what, q) => look(ui, as, what, q));
+    ui.words = words;
+    ui.waits = waits;
+    ui.base = ui.input.value.slice(0, typed.at);
+    const uses = (row.u.match(/<[^>]*>|\[[^\]]*\]|\S+/g) || []).flatMap((u, i) => [' ', i === now ? el('mark', null, u) : u]);
+    return [el('li', {class: 'cmd-head cmd-now', role: 'presentation'}, el('span', {class: 'cmd-use'}, el('b', null, (ADMIN.includes(row.k) ? '/' : c.sign) + row.n[0]), ...uses), badgeOf(row),
+      el('span', {class: 'cmd-what'}, row.w)),
+    ...words.map((w, n) => el('li', {role: 'option', id: ui.id + '-' + n, 'aria-selected': 'false', 'data-n': n, class: 'cmd-word' + (w.d ? ' wide' : '')}, el('b', null, w.w), w.d ? el('span', {class: 'cmd-note'}, w.d) : null))];
+  }
+  function mark(ui, n) {
     const options = Array.from(ui.list.querySelectorAll('[role=option]'));
-    if (!options.length) return;
-    ui.active = ui.active < 0 ? (by > 0 ? 0 : options.length - 1) : (ui.active + by + options.length) % options.length;
-    options.forEach((li, i) => li.setAttribute('aria-selected', i === ui.active ? 'true' : 'false'));
-    options[ui.active].scrollIntoView({block: 'nearest'});
-    ui.input.setAttribute('aria-activedescendant', options[ui.active].id);
+    options.forEach((li, i) => li.setAttribute('aria-selected', i === n ? 'true' : 'false'));
+    if (!options[n]) return;
+    options[n].scrollIntoView({block: 'nearest'});
+    ui.input.setAttribute('aria-activedescendant', options[n].id);
+  }
+  // the word $n into the field, in place of the one being typed: what stands there is what Enter runs
+  function putWord(ui, n) {
+    ui.at = n;
+    ui.input.value = ui.base + ui.words[n].v;
+    ui.input.setSelectionRange(ui.input.value.length, ui.input.value.length);
+    mark(ui, n);
+  }
+  // one that was clicked: the command runs at once when nothing has to follow it, but one of an admin waits for Enter
+  function clickWord(ui, n) {
+    putWord(ui, n);
+    ui.input.focus();
+    const typed = typedWords(ui.input.value), left = nextSlots(ui.row.a || [], [...typed.done, typed.now], ui.sets);
+    if (!left.some(slot => slot.r) && !ADMIN.includes(ui.row.k)) { submit(ui); return; }
+    if (left.length) ui.input.value += ' ';
+    update(ui);
+  }
+  const after = (at, by, count) => at < 0 ? (by > 0 ? 0 : count - 1) : (at + by + count) % count;
+  function move(ui, by) {
+    if (ui.shown.length) mark(ui, ui.active = after(ui.active, by, ui.shown.length));
   }
   // a command of the list into the field; $go: and run at once, when nothing has to follow it. One of an admin always waits for
   // Enter
@@ -543,7 +680,8 @@
     const row = ui.shown[n], c = parse(ui.input.value);
     if (!row || !c) return;
     const admin = ADMIN.includes(row.k), sign = admin ? '/' : c.sign, needs = row.u.includes('<');
-    if (admin !== (asOf(ui, {...c, name: row.n[0], sign}) === 'admin')) ui.chosen = admin ? 'admin' : 'player';
+    // the other one of two with this name
+    if (rowOf(ui, row.n[0], asOf(ui, {...c, name: row.n[0], sign}) === 'admin') !== row) ui.chosen = admin ? 'admin' : 'player';
     ui.input.value = sign + row.n[0] + (row.u ? ' ' : '');
     ui.input.focus();
     if (go && !needs && !admin && RUNS.includes(row.k)) { submit(ui); return; }
@@ -572,15 +710,17 @@
   const wait = ms => new Promise(done => setTimeout(done, ms));
   const asJson = r => r.json().catch(() => null).then(j => j || {ok: false, message: W.failed});
   // Asks the game. into: the answer that gives way to the new one (its pages), as: player or admin, typed: the field is emptied
-  // when the answer has come, from: what gets the focus back from a window
-  async function ask(form, text, {into = null, as = 'player', typed = false, from = null} = {}) {
+  // when the answer has come, from: what gets the focus back from a window, page: of the list, line: the public one it is a page of
+  async function ask(form, text, {into = null, as = 'player', typed = false, from = null, page = 0, line = 0} = {}) {
     if (form.getAttribute('aria-busy') === 'true') return;
-    const name = parse(text)?.name || '', words = as === 'admin' && W.ask[name];
+    const name = parse(text)?.name || '', words = as === 'admin' && !page && W.ask[name];
     if (words && !(await askDialog({title: fill(W.ask_title, {cmd: text, server: form.dataset.cmdServer}), text: words, ok: W.send, danger: true}))) { form.elements.text.focus(); return; }
     const send = form.querySelector('button[type=submit]'), body = new FormData();
     body.append('csrf', form.elements.csrf.value);
     body.append('text', text);
     body.append('as', as);
+    if (page) body.append('page', page);
+    if (line) body.append('line', line);
     form.setAttribute('aria-busy', 'true');
     if (send) send.disabled = true;
     say(form, W.asking);
@@ -622,7 +762,7 @@
     // the next page takes the place of the one before it; a command that was asked again goes to the end of the chat
     const turn = from && from.dataset ? from.dataset.turn : '';
     if (turn) delete fresh.t;
-    let item = into && items.includes(into) ? Object.assign(into, fresh) : null;
+    let item = into && (items.includes(into) || (into.line && shared.get(into.line) === into)) ? Object.assign(into, fresh) : null;
     if (item) nodes.delete(item.id);
     else {
       item = {id: (window.crypto?.randomUUID?.() || String(Math.random())).slice(-12), sid, server: form.dataset.cmdServer, text: answer.text, admin: answer.admin, line: answer.line || 0, mine: true, ...fresh};
@@ -635,7 +775,7 @@
     latest = item;
     draw();
     if (turn && !(win && win.open)) (nodes.get(item.id)?.querySelector('[data-turn="' + turn + '"]:not(:disabled)') || nodes.get(item.id)?.querySelector('.cmd-turn:not(:disabled)'))?.focus({preventScroll: true});
-    if (item.line) document.dispatchEvent(new Event('zs-live-refresh'));
+    if (answer.line) document.dispatchEvent(new Event('zs-live-refresh'));
     sayQuietly(fill(W.ready, {cmd: answer.text}));
     // in the window: when one is open, or when the chat is too narrow for the answer
     const panel = document.querySelector('[data-live-chat][data-sid="' + sid + '"]'), box = panel && panel.querySelector('[role=log]');
@@ -663,8 +803,27 @@
     const form = e.target.form, ui = e.target.name === 'text' && form ? uis.get(form) : null;
     if (!ui || e.isComposing) return;
     if (e.key === 'Escape' && ui.listed) { e.preventDefault(); e.stopPropagation(); closeList(ui); return; }
-    if ((e.key === 'ArrowDown' || e.key === 'ArrowUp') && ui.listed && !ui.usage && ui.back < 0) { e.preventDefault(); move(ui, e.key === 'ArrowDown' ? 1 : -1); return; }
-    if (e.key === 'Tab' && !e.shiftKey && ui.listed && !ui.usage && ui.shown.length) { e.preventDefault(); pick(ui, Math.max(0, ui.active), false); return; }
+    const by = e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey) ? 1 : e.key === 'ArrowUp' || e.key === 'Tab' ? -1 : 0;
+    if (by && ui.listed && ui.words.length && ui.back < 0 && !(e.key === 'Tab' && by < 0 && ui.at < 0)) {
+      // word after word; the only one stands there already: on to the next argument, or out of the field
+      if (e.key === 'Tab' && ui.words.length === 1 && ui.at === 0) {
+        const typed = typedWords(ui.input.value);
+        if (!nextSlots(ui.row.a || [], [...typed.done, typed.now], ui.sets).length) { closeList(ui); return; }
+        ui.input.value += ' ';
+        update(ui);
+      } else putWord(ui, after(ui.at, by, ui.words.length));
+      e.preventDefault();
+      return;
+    }
+    if (e.key === 'Tab' && ui.listed) {
+      if (by > 0 && ui.waits) { ui.wants = true; e.preventDefault(); return; }
+      const was = ui.input.value;
+      if (by > 0 && ui.shown.length) pick(ui, Math.max(0, ui.active), false);
+      // nothing to put in: the key leaves the field, as everywhere
+      if (ui.input.value !== was) e.preventDefault(); else closeList(ui);
+      return;
+    }
+    if (by && ui.listed && ui.shown.length && ui.back < 0) { e.preventDefault(); move(ui, by); return; }
     if (e.key === 'Enter' && ui.listed && ui.active >= 0) { e.preventDefault(); pick(ui, ui.active, true); return; }
     // the commands typed before, as in the console of the game
     if ((e.key === 'ArrowUp' || e.key === 'ArrowDown') && past.length && (ui.back >= 0 || (!ui.input.value && e.key === 'ArrowUp'))) {
@@ -686,7 +845,11 @@
   document.addEventListener('mousedown', e => { if (e.target.closest?.('.cmd-list')) e.preventDefault(); });
   document.addEventListener('click', e => {
     const option = e.target.closest?.('.cmd-list [role=option]');
-    if (option) { pick(uis.get(option.closest('form')), Number(option.dataset.n), true); return; }
+    if (option) {
+      const ui = uis.get(option.closest('form'));
+      (ui.words.length ? clickWord : pick)(ui, Number(option.dataset.n), true);
+      return;
+    }
     const button = e.target.closest?.('.cmd-open');
     if (!button || e.ctrlKey || e.metaKey || e.shiftKey) return;
     e.preventDefault();

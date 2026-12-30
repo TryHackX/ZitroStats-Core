@@ -17,7 +17,8 @@ CREATE TABLE IF NOT EXISTS zs_afpub_visits (
   PRIMARY KEY (account_id, pos), KEY idx_started (started, account_id)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- the ZitroStats profiles of an account: a link only with how = 1 (Steam); 2 (computer) and 3 (name) only hide
+-- the ZitroStats profiles of an account, as the game finds them: how 1 by Steam, 2 by the computer; both are links. 3 (the name
+-- alone) only hides
 CREATE TABLE IF NOT EXISTS zs_afpub_profiles (
   account_id INT NOT NULL, server_id INT NOT NULL, profile_id INT NOT NULL, how TINYINT NOT NULL,
   PRIMARY KEY (account_id, server_id, profile_id), KEY idx_profile (server_id, profile_id)

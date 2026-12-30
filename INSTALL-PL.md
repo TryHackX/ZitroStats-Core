@@ -1,4 +1,4 @@
-# ZitroStats 7.30.0 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.32.1 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -152,6 +152,53 @@ Przedtem uruchom raz serwer gry, żeby założył swoje tabele.
 - **E-maile.** Ustaw nadawcę w **Panel → Poczta** i wyślij próbny e-mail. Czego potrzebuje domena, żeby e-maile nie trafiały do spamu, mówi rozdział [E-mails](website/README.md#e-mails).
 - **Menu.** Menu strony jest krótkie. Pełne włączysz w **Panel → Funkcje strony → Menu strony**.
 - **Roboty.** `robots.txt` działa tylko w głównym katalogu domeny. Gdy strona stoi w podkatalogu, skopiuj go tam i dopisz podkatalog na początku ścieżek.
+
+### Instalacja ze skryptu
+
+Własny skrypt może uruchomić instalatory bez żadnego pytania. Postawi serwer tak, jak wybierzesz, albo tak, jak działa inny Twój serwer.
+
+1. **Hasła** podaje plik JSON, jeden dla wszystkich poleceń: `--answers /root/zitrostats.json`. Na Linuksie może go czytać tylko użytkownik, który uruchamia instalator (`chmod 600`). `--answers -` bierze ten sam tekst ze standardowego wejścia.
+
+   ~~~json
+   {
+     "game_database_password": "CHANGE_ME",
+     "website_database_password": "CHANGE_ME",
+     "panel_admin": "Admin",
+     "panel_password": "CHANGE_ME"
+   }
+   ~~~
+
+   Dopisz `database_admin_password`, gdy administrator bazy loguje się hasłem, a do [AntiFake w panelu](#antifake-w-panelu-administratora) także `antifake_panel_password`, `antifake_worker_password` i `antifake_reader_password`. Gdy którejś odpowiedzi brakuje, polecenie kończy się i podaje jej nazwę.
+2. **Ustawienia gry:** `install.py game --settings <plik>` zaczyna od Twojego `settings.ini`, całego z innego serwera albo kilku linii. `--set <Sekcja.Klucz>=<wartość>` podaje jedną wartość i można je powtarzać; nie wpisuj tam haseł, bo widać je na liście procesów. Numer serwera, jego tryb i baza zawsze pochodzą z opcji polecenia. `install.py` skryptu AntiFake Extended ma `--settings` i `--set` od wersji 2.8.0.
+3. **Ustawienia panelu:** `install.py web --panel-settings <katalog>` przejmuje to, co zapisał panel innej strony: wygląd, przełączniki, uprawnienia moderatorów i adminów, serwer poczty, muzykę i dźwięki. Podaj prywatny katalog danych tamtej strony albo jego kopię.
+
+Przykład dla Debiana, jako root, z MariaDB na tej samej maszynie. Wydania są rozpakowane w `/root/zitrostats` i `/root/antifake`, a pliki starego serwera leżą w `/root/old`. Strona potrzebuje tabel, które gra zakłada przy pierwszym starcie, dlatego skrypt ponawia próbę przez dwie minuty:
+
+~~~sh
+#!/bin/sh
+set -e
+server=/srv/soldat/climb
+base="--database soldat_stats --db-socket /run/mysqld/mysqld.sock --answers /root/zitrostats.json"
+
+python3 /root/antifake/install.py $server --settings /root/old/antifake.ini
+python3 /root/zitrostats/install.py game $server --mode climb --server-id 1 --mysql-primary --live \
+    --db-setup create --settings /root/old/zitrostats.ini --set Messages.WebsiteUrl=https://stats.example.org $base
+sed -i 's/^Scripting=.*/Scripting=1/; s/^AllowDlls=.*/AllowDlls=1/' $server/server.ini
+systemctl start soldat-climb
+
+tries=0
+until python3 /root/zitrostats/install.py web /var/www/soldatstats --mode climb --server-id 1 --server-name Climb \
+    --data-dir /var/lib/zitrostats/web --assets $server --public-url https://stats.example.org \
+    --panel-settings /root/old/panel --db-setup existing $base
+do
+    tries=$((tries + 1)); [ $tries -lt 12 ] || exit 1
+    sleep 10
+done
+chgrp -R www-data /var/lib/zitrostats/web /var/www/soldatstats/config.php /var/www/soldatstats/admins.php
+chmod 2770 /var/lib/zitrostats/web
+~~~
+
+Polecenie kończy się kodem 0 tylko wtedy, gdy zrobiło swoje. Skryptowi zostają: usługa gry, wirtualny host, [usługi obok strony](#usługi-obok-strony) i [maplista](#maplista-i-paczki-map).
 
 ### SQL ręcznie
 
@@ -327,6 +374,9 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.28.0 | Gracz, którego Steam jeszcze nie potwierdził, jest widzem; dopiero po `[Identity] SteamSpectatorSeconds` (60, nowy wiersz) sekundach bez odpowiedzi może grać na osobnym koncie, które nie zyskuje i nie traci punktów. Po `/login` albo odpowiedzi Steam gracz trafia po cichu do drużyny, do której próbował wejść. E-mail z `/forgotpass` ma przycisk do strony, na której ustawia się nowe hasło, a konto na stronie też pozwala je zmienić: zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6). Przeniesienie konta bez Steam do profilu Steam potwierdza się teraz e-mailem: bez **Panel → Poczta** albo bez potwierdzonego adresu konta łączy administrator. Z punktów połączonych kont liczy się lepszy wynik, a nie suma. |
 | 7.29.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6) i wykonaj jeszcze raz `tools/community.sql` i `tools/tele.sql`: pierwszy dodaje liczniki maplisty serwera, drugi prośby o oznaczenie nade. Program rotacji przesyła teraz losową kolejność map z gry. Czat serwera jest na stronie tylko z `[MySQL] WebLiveChat = 1` w jego `settings.ini`. Serwery ze wspólnymi plikami map mają od teraz jedne zasady wysyłania map, te z serwera o najniższym ID: sprawdź je w **Panel → Serwery**. |
 | 7.30.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6) i wykonaj jeszcze raz `tools/community.sql`: dodaje miejsce na odpowiedzi komend wpisanych na czacie. Od teraz gracze mogą wpisywać komendy gry na czacie strony; `[MySQL] WebCommands` w `settings.ini` mówi, które: `1` komendy graczy (także bez tej linii), `2` również komendy adminów, `0` żadne. Folder `commands` w folderze wymiany program rotacji tworzy sam. AntiFake Extended odpowiada tam od wersji 2.7.0 (`[Website] WebCommands`); zaktualizuj go po ZitroStats. |
+| 7.31.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6): słowa, które Tab podpowiada na czacie strony, i wybór strony wyniku pochodzą z biblioteki, a starszy program rotacji nie przekazuje numeru strony. W komendach AntiFake Extended jedno i drugie działa od jego wersji 2.7.1. |
+| 7.32.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6) i wykonaj jeszcze raz `tools/community.sql` razem z uprawnieniami strony: dodaje tabelę moderatorów i adminów po SteamID. Moderatorzy logujący się przez Steam zachowują rolę i mają komendy z karty **Komendy adminów** także w grze, więc sprawdź jej przełączniki (po instalacji u moderatora wszystkie są wyłączone). Bez strony osoby i ich komendy wpisuje się w `[Rights]` w `settings.ini`. Z AntiFake w panelu uruchom ponownie `install.py antifake`: lista ostatnio odwiedzających znajduje teraz profil gracza bez Steama po komputerze, a jej program potrzebuje prawa do tego porównania. Komendy AntiFake Extended stosują te uprawnienia od jego wersji 2.8.0. |
+| 7.32.1 | Sama strona i instalator: z 7.32.0 zrób krok 5 dla strony, gry działają dalej. Skrypt może teraz uruchomić instalator bez pytań ([Instalacja ze skryptu](#instalacja-ze-skryptu)). |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

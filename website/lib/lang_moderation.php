@@ -110,7 +110,7 @@ return [
     'log_block_fav' => ['blocked favourites', 'zablokowano ulubione'],
     'log_unblock_rate' => ['unblocked rating', 'odblokowano ocenianie'],
     'log_unblock_fav' => ['unblocked favourites', 'odblokowano ulubione'],
-    'log_grant' => ['made a moderator', 'nadano moderację'],
+    'log_grant' => ['given a role', 'nadano rolę'],
     'log_setting' => ['changed a setting', 'zmieniono ustawienie'],
     'log_revoke' => ['took the moderation away', 'odebrano moderację'],
     'log_auto_hold' => ['held suspicious ratings', 'wstrzymano podejrzane oceny'],

@@ -156,6 +156,16 @@ CREATE TABLE IF NOT EXISTS zs_web_member_privacy (
   updated INT UNSIGNED NOT NULL
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
+-- 7.32.0: the moderators and the admins by their SteamID (lib/staff.php). commands: every command of the admins their role has, of
+-- ZitroStats and of AntiFake, written by the website; the game reads the table (source_dll/zs_engine_staff.inc)
+CREATE TABLE IF NOT EXISTS zs_web_staff (
+  steam_id64 BIGINT UNSIGNED NOT NULL PRIMARY KEY,
+  role ENUM('moderator','admin') NOT NULL DEFAULT 'moderator',
+  commands TEXT NOT NULL,
+  added_by VARCHAR(64) NOT NULL DEFAULT '',
+  created INT UNSIGNED NOT NULL
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
+
 -- the packages of maps a signed-in member sent (lib/uploads.php): the package's number (its receipt), its
 -- server and the member. Its maps and the moderators' choices stay in the package's review; told: the member heard
 -- of the admin's decision (lib/uploads.php uploads_tell); hidden: what the member took off the own list, 1 the refused

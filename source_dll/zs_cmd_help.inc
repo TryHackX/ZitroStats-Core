@@ -591,12 +591,32 @@ end;
 
 { !zitro [topic or word | command | all] [page]: a number alone is a page of every command. A word that names
   a topic of this server is the topic (map), with ! or / the command (!map) }
+function HelpOfStaff(E: TZSEngine; Slot: LongInt; const List: TCmdHelps): TCmdHelps;
+var
+  k, n: LongInt;
+begin
+  Result := nil;
+  SetLength(Result, Length(List));
+  n := 0;
+  for k := 0 to High(List) do
+    if not (cnAdmin in List[k].Needs) or E.StaffMay(Slot, HelpCommand(List[k].Use)) then
+    begin
+      Result[n] := List[k];
+      Inc(n);
+    end;
+  SetLength(Result, n);
+end;
+
 procedure CmdZitro(E: TZSEngine; Slot: LongInt; const Rest: AnsiString; Page: LongInt; Admin: Boolean);
 var
   List, Found: TCmdHelps;
   Words: TStringArray;
 begin
-  List := HelpShown(E, HelpHas(E, Slot, Admin));
+  if Admin or (E.StaffRole(Slot) = '') then
+    List := HelpShown(E, HelpHas(E, Slot, Admin))
+  else
+    { [Rights]: the commands of the admins this player may use, beside those of the players }
+    List := HelpOfStaff(E, Slot, HelpShown(E, HelpHas(E, Slot, True)));
   Words := SplitWords(Rest);
   if (Length(Words) > 0) and IsWholeNumber(Words[High(Words)]) then
   begin

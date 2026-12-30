@@ -204,6 +204,43 @@ $e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, site_steam, 
 $e->t += 601;
 af_profiles_refresh($e->w);
 same('2', (string) $e->val('SELECT COUNT(*) FROM afx_profiles WHERE account_id = 3'), 'a later profile is linked by the refresh');
+// ---- by the computer, as the game finds an account (7.32.0): the accounts the games share in the database say whose it is
+$e = new AftEnv(['servers' => [1 => 1, 2 => 2]]);
+$e->site(['pub_visitors' => true, 'pub_unknown_ok' => true]);
+$e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, site_steam) VALUES (1, 30, 'Before', NULL), (1, 31, 'Wobbly', 'S555'), (2, 40, 'Elsewhere', NULL),
+    (1, 32, 'Moved', NULL), (1, 33, 'Now on Steam', 'S556')");
+$e->record(1, aft_player('Wobbly', '', 'c0ffee00001', '192.0.2.50', []));      // called as somebody else's profile, on the computer of #30 and of #40 there
+$e->record(2, aft_player('Someone', '', 'C0FFEE00002', '192.0.2.51', []));     // the account of this computer is one of Steam now
+$e->record(3, aft_player('Steamer', 'S777', 'C0FFEE00003', '192.0.2.52', []));  // Steam knows no profile of this player here: the computer does
+$e->record(4, aft_player('Reused', '', 'C0FFEE00009', '192.0.2.53', []));      // the number of this computer's profile was given to another one since
+$e->record(5, aft_player('Wobbly', 'S555', 'C0FFEE00001', '192.0.2.54', []));  // Steam first, the computer of somebody else after it
+$e->pass();
+$found = static fn(): array => array_map(static fn(array $r): string => implode(':', $r), $e->rows('SELECT account_id, server_id, profile_id, how FROM zs_afpub_profiles ORDER BY 1, 2, 3'));
+same(['1:1:31:3', '5:1:31:1'], $found(), 'without the tables of the shared accounts: by Steam, else the name');
+$key = static fn(string $computer): string => hash('sha256', 'hw:' . $computer);
+$e->dst->exec('CREATE TABLE zs_account_members (server_id INTEGER, profile_id INTEGER, born TEXT, account_id INTEGER)');
+$e->dst->exec("INSERT INTO zs_account_members VALUES (1, 30, '40E6000000000002', 5), (2, 40, '40E6000000000001', 5), (1, 99, '40E6000000000001', 5), (1, 33, '40E6000000000001', 6),
+    (1, 32, '40E6000000000001', 8), (1, 30, '40E6000000000001', 9)");
+$e->dst->exec('CREATE TABLE zs_account_aliases (alias_key TEXT PRIMARY KEY, account_id INTEGER)');
+$e->dst->exec("INSERT INTO zs_account_aliases VALUES ('{$key('C0FFEE00001')}', 5), ('{$key('C0FFEE00002')}', 6), ('{$key('C0FFEE00009')}', 9)");
+$e->dst->exec('CREATE TABLE zs_account_computers (computer TEXT, net TEXT, account_id INTEGER, seen INTEGER)');
+$e->dst->exec("INSERT INTO zs_account_computers VALUES ('{$key('C0FFEE00003')}', '192.0.2', 8, 1), ('{$key('C0FFEE00003')}', '198.51.100', 8, 2)");
+// nobody of them played in the last 30 days: the new rule goes through every account once
+$e->t += 40 * 86400;
+$rule = (int) $e->val("SELECT value FROM afx_state WHERE name = 'profiles_rule'");
+$e->pass();
+same(['1:1:30:2', '1:2:40:2', '3:1:32:2', '5:1:31:1', '5:2:40:2'], $found(), 'by the computer, never one of Steam, one that is gone or one whose number is somebody else\'s now');
+same($rule + 1, (int) $e->val("SELECT value FROM afx_state WHERE name = 'profiles_rule'"), 'the worker keeps that it has seen them');
+
+$e = new AftEnv(['servers' => [1 => 1, 2 => 2]]);
+$e->site(['pub_visitors' => true, 'pub_unknown_ok' => true]);
+$e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, site_steam, steam_id) VALUES
+    (1, 10, 'Kowal', '$s64', NULL), (2, 20, 'kowal', NULL, NULL), (1, 11, 'Nosteam', NULL, 'H:" . md5('ABCDEF0000000001') . "'),
+    (1, 12, 'Byname', NULL, NULL), (2, 21, 'Other', '$s32', NULL), (2, 22, 'Byname', NULL, NULL)");
+$e->record(1, aft_player('Kowal', 'S1234567', 'AB00000000000001', '192.0.2.40', []));
+$e->record(2, aft_player('Nosteam', '', 'abcdef0000000001', '192.0.2.41', []));
+$e->record(3, aft_player('Byname', '', '', '192.0.2.42', []));
+$e->pass();
 // The profiles cannot be read for a while (the whole table, then only its columns): no link is taken away, the list of
 // the last visitors is hidden until the links were made again - also of accounts new since then, also by a new worker.
 $said = [];

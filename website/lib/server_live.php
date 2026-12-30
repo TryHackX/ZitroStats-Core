@@ -210,6 +210,14 @@ function server_live_maps(int $sid): array
     return $live === null ? [] : array_filter(['map' => (string) $live['map'], 'next' => (string) $live['next']], static fn(string $m): bool => $m !== '');
 }
 
+// the players the last fresh sample of the server names (live_sample)
+function server_live_players(int $sid): array
+{
+    if (!has_table('zs_server_live')) return [];
+    $data = val('SELECT data FROM zs_server_live WHERE server_id = ? AND ttl_seconds >= TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP())', [$sid]);
+    return $data === null || $data === false ? [] : (live_sample($data, $sid)['players'] ?? []);
+}
+
 // the server sends the positions of its players (the live map): its last sample says so ([MySQL] WebLiveMotion)
 // and is still fresh. A server that stopped sending shows the card of server_live_card() instead, as a
 // server without the live map does, not a live map that waits for ever.
@@ -356,8 +364,8 @@ function live_score_html(array $live): string
 // the heart, the "+" of the lists and the small stars of the map being played (the card, the header of the live map)
 function live_map_tools(int $sid, string $map): string
 {
-    return '<span class="live-map-tools-in">' . community_list_heart($sid, $map, null, 'map-tools-fav', false, true, 'lv')
-        . list_add_button($sid, $map, 'map-tools-list') . rating_widget('map', $map, ['p' => 'map', 'map' => $map], 'lv', $map) . '</span>';
+    return '<span class="live-map-tools-in">' . map_acts(community_list_heart($sid, $map, null, 'map-tools-fav', false, true, 'lv'), list_add_button($sid, $map, 'map-tools-list'))
+        . rating_widget('map', $map, ['p' => 'map', 'map' => $map], 'lv', $map) . '</span>';
 }
 
 // The map being played. $watched: the server is one of those with a live map; $climb: the row of the map among the climb maps

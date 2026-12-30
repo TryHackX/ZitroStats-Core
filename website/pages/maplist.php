@@ -264,7 +264,7 @@ function page_maplist(): void
         if ($playing!==false) $caption .= ' <span class="badge '.($playing==='map' ? 'ok' : 'info').'">'.h(t($playing==='map' ? 'rot_now' : 'rot_next')).'</span>';
         $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption
             .climb_kind_label($kinds[$id][mb_strtolower($r['name'],'UTF-8')] ?? null).tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
-            .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).list_add_button((int)$id,$r['name']).'</span>';
+            .map_acts(community_list_heart((int)$id,$r['name'],$favs[$id] ?? []),list_add_button((int)$id,$r['name'])).'</span>';
         echo '<tr'.($multi ? '' : ' id="rot-'.$rank.'"').'><td class="cell-rank">'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td class="cell-main">'.$cell;
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [map_check_error_text((string)$r['error'])])).'</details>';
         echo '</td>'.($rated?'<td class="map-score">'.map_list_stars($scores[$id] ?? [],$r['name'],[(int)$id],$mine[$id] ?? []).'</td>':'').'<td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'

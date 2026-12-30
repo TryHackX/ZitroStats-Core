@@ -454,6 +454,9 @@ begin
     Ev.I[0] := Team;
     Ev.I[1] := Human and 1;
     Ev.I[2] := Ord((Engine <> nil) and Engine.TokenValid(Admin));
+    { nothing the last player of the slot could use is left for the next one, before their events are read }
+    if Engine <> nil then
+      Engine.StaffForget(Slot);
     Queue(Ev);
     BridgeJoin(Slot, Ev.I[1]);
     if (Slot >= 1) and (Slot <= MAX_PLAYERS) and ReloadRoster then
@@ -483,6 +486,8 @@ begin
     Ev.Tick := Tick;
     Ev.Slot := Slot;
     Ev.I[0] := Kicked;
+    if Engine <> nil then
+      Engine.StaffForget(Slot);
     Queue(Ev);
     BridgeLeave(Slot);
     CrashTrail('leave', Slot, Kicked);
@@ -1050,6 +1055,19 @@ begin
         Ev.I[1] := 1;
         Ev.I[2] := 1;
         Queue(Ev);
+      end
+      { [Rights]: the server refuses /kick, /map and the like to a player; the library does them for one who may use
+        them by their SteamID }
+      else if not AdminOk and (Source = SRC_COMMAND) and Engine.StaffServer(Slot, First) then
+      begin
+        Ev := NewEvent(zeCommand);
+        Ev.Tick := Tick;
+        Ev.Slot := Slot;
+        Ev.S1 := S;
+        Ev.I[0] := Source;
+        Ev.I[2] := 2;
+        Queue(Ev);
+        Result := 1;
       end;
       Exit;
     end;
@@ -1559,6 +1577,20 @@ begin
   Result := TopPlayerInto(Id, True, Buf, Size, True);
 end;
 
+{ [Rights] (API 32): 1 = the player of the slot may use this command of the admins (its name without ! or /) by their
+  SteamID, of this script or of another one: AntiFake asks for its own. 0 = no, also for an admin of the server, whose
+  rights the server knows. For the thread of the scripts }
+function ZS_API_Staff_May(Slot: LongInt; Cmd: PChar): LongInt; cdecl;
+begin
+  Result := 0;
+  try
+    if (Engine <> nil) and (Cmd <> nil) then
+      Result := Ord(Engine.StaffMay(Slot, Str(Cmd, 32)));
+  except
+    Result := 0;
+  end;
+end;
+
 function ZS_API_Get_Server_Peak: LongInt; cdecl;
 begin
   try
@@ -1633,6 +1665,7 @@ exports
   ZS_API_Top_Player_Copy,
   ZS_API_Top_Player_Copy2,
   ZS_API_Account_Copy,
+  ZS_API_Staff_May,
   ZS_API_Get_Server_Peak,
   ZS_API_Get_Player_HUD,
   ZS_Frame,

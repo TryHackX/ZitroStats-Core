@@ -41,13 +41,13 @@ function run_view(array $r, bool $admin): void
     $wr = record_run($map, $mode, $route);
     $sameRecordRoute = $route !== '' && $route !== 'mixed' && $route === ($wr['route_id'] ?? '');
     // the map's heart beside its name; its rating is the map page's (the tile below rates the run)
-    $mapTools = $admin ? '' : community_list_heart(server_id(), $map, null, 'map-title-fav', false) . list_add_button(server_id(), $map, 'map-title-list');
+    $mapTools = $admin ? '' : map_acts(community_list_heart(server_id(), $map, null, 'map-title-fav', false), list_add_button(server_id(), $map, 'map-title-list'));
     // an admin reaches the run's decision and route marks from here, whatever its status
     $manage = !$admin && is_admin() ? '<a class="btn small run-manage" href="' . h(url(['p'=>'admin','a'=>'run','run'=>$run]) . '#run-decision') . '">'
         . site_icon('review') . h(t('adm_manage_run')) . '</a>' : '';
     echo '<div class="map-name run-title"><h1>' . h(fmt_ms($r['ms'])) . ' <span class="dim">' . h(t('on')) . '</span> ' . map_link($map) . ' <span class="mode">'
         . h(mode_name($mode)) . '</span> ' . run_status_badge($r, false) . '</h1>'
-        . ($mapTools !== '' ? '<span class="run-map-tools">' . $mapTools . '</span>' : '') . head_tools($manage) . '</div>';
+        . $mapTools . head_tools($manage) . '</div>';
     if ($r['status'] === 'superseded') echo '<p class="dim">' . h(t('superseded_help')) . '</p>';
     echo '<p class="sub">' . player_link((int) $r['account_id'], $r['player_name']) . ' &middot; ' . h(fmt_date($r['run_date'])) . ' &middot; '
         . h(t('run')) . ' #' . $run . ' ' . flag_badges((int) $r['flag_bits'], $r['status'], run_record_now(server_id(), $r))

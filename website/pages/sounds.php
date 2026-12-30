@@ -28,7 +28,7 @@ function account_sounds_tab(array $viewer): void
         . '<form method="post" class="form snd-form" action="' . h(url(['p'=>'talk'])) . '" data-snd-form data-snd-lib="'
         . h(json_encode($urls, JSON_UNESCAPED_SLASHES)) . '" data-snd-defaults="' . h(json_encode($defaults, JSON_UNESCAPED_SLASHES)) . '">' . csrf_field()
         . '<input type="hidden" name="op" value="snd_prefs"><input type="hidden" name="back" value="' . h(community_here()) . '">'
-        . '<label class="check"><input type="checkbox" name="on" value="1"' . ($p['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_on'))
+        . '<label class="check switch"><input type="checkbox" name="on" value="1"' . ($p['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_on'))
         . '</strong><small>' . h(t('snd_on_help')) . '</small></span></label><div class="limit-grid">'
         . '<label>' . h(t('snd_volume')) . '<span class="snd-volume"><input type="range" name="vol" min="0" max="100" step="5" value="' . (int) $p['vol']
         . '" data-snd-vol aria-label="' . h(t('snd_volume')) . '"><output data-snd-vol-out>' . (int) $p['vol'] . '%</output></span></label>'
@@ -153,7 +153,7 @@ function admin_sounds(): void
     // the events in equal columns, a short last row in the middle (assets/social.css .even-grid)
     echo '<section class="card"><h2>' . site_icon('settings') . h(t('snd_admin_settings')) . '</h2>'
         . '<form method="post" class="form site-settings snd-settings">' . csrf_field() . '<input type="hidden" name="action" value="settings">'
-        . '<label class="check"><input type="checkbox" name="on" value="1"' . ($st['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_admin_on'))
+        . '<label class="check switch"><input type="checkbox" name="on" value="1"' . ($st['on'] ? ' checked' : '') . '> <span><strong>' . h(t('snd_admin_on'))
         . '</strong><small>' . h(t('snd_admin_on_help')) . '</small></span></label>'
         . '<p class="dim small">' . h(t('snd_admin_defaults')) . '</p>';
     // the default of every type of notification, in the sections of the members' pages

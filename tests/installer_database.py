@@ -184,6 +184,98 @@ class GameFilesTest(unittest.TestCase):
             self.install('--mirror')
 
 
+class ScriptTest(unittest.TestCase):
+    """A run of a script: the passwords from --answers, the settings from files and --set, and no question at the console."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        (self.root / 'server.ini').touch()
+        self.file = self.root / 'answers.json'
+
+    def answers(self, text):
+        self.file.write_text(text if isinstance(text, str) else json.dumps(text), 'utf-8')
+        self.file.chmod(0o600)
+        return '--answers', self.file
+
+    def silent(self, *args):
+        out = io.StringIO()
+        with patch('builtins.input', side_effect=AssertionError('a question')), redirect_stdout(out):
+            cli(*args)      # and getpass has nothing to give
+        return out.getvalue()
+
+    def game(self, *options):
+        said = self.silent('game', self.root, '--server-id', 4, *options)
+        return (self.root / 'scripts/ZitroStats-Core/settings.ini').read_bytes(), said
+
+    def test_the_settings_of_another_server(self):
+        theirs = self.root / 'theirs.ini'
+        theirs.write_bytes(b'; my server\r\n[MySQL]\r\nServerID = 1\r\nEngine = mirror\r\nHost = old\r\nPassword = old\r\nServerKey=k\r\n'
+                           b'WebsiteTables = 0\r\n\r\n[climb]\r\nenabled=0\r\nTeam = 3 ; red\r\nCountCombatStats = 1\r\n\r\n[HUD] ; the panel\r\n'
+                           b';DefaultOn = 1\r\nDefaultOn = 0\r\n[Messages]\r\nWelcome = Witaj na mapie \xbf\xf3\xb3w\r\n[Admin]\r\nConfirmPassword = x\r\n')
+        got, said = self.game('--mode', 'climb', '--mysql-primary', '--host', '10.0.0.5', '--settings', theirs, '--set', 'HUD.RefreshSeconds=5',
+                              '--set', 'Messages.WebsiteUrl=https://a.example/?x=1', '--set', 'Rights.Admins=', *self.answers({'game_database_password': "new'Ł"}))
+        self.assertEqual(got.replace(b'\r\n', b'\n'),
+                         b'; my server\n[MySQL]\nServerID = 4\nEngine = mysql-primary\nHost = 10.0.0.5\nPassword = new\'\xc5\x81\nServerKey=k\nWebsiteTables = 0\n'
+                         b'Port = 3306\nDatabase = soldat_stats\nUser = zitrostats\nFullJson = 1\n\n[climb]\nEnabled = 1\nTeam = 3 ; red\nCountCombatStats = 0\n'
+                         b'MySQLTables = 1\nReplaysToMySQL = 1\nWebLiveMotion = 0\nBoostGrenadeKits = 1\n\n[HUD] ; the panel\n;DefaultOn = 1\nDefaultOn = 0\n'
+                         b'RefreshSeconds = 5\n[Messages]\nWelcome = Witaj na mapie \xbf\xf3\xb3w\nWebsiteUrl = https://a.example/?x=1\n[Admin]\nConfirmPassword = x\n'
+                         b'\n[Mail]\nEnabled = 1\nMethod = website\n\n[Rights]\nAdmins = \n')
+        self.assertNotIn('Add ConfirmPassword', said)
+        self.assertNotIn('new', said)
+
+    def test_what_a_script_gets_wrong(self):
+        self.answers('{}')
+        for options, words in ((['--set', 'HUD=1'], 'Section.Key=Value, not HUD'), (['--set', 'mysql.PASSWORD=x'], r'\[mysql\] PASSWORD has an option of its own'),
+                               (['--settings', self.file], 'no \\[section\\]')):
+            with self.subTest(options=options), self.assertRaisesRegex(ValueError, words):
+                self.game('--mode', 'dm', *options)
+        for text, words in (('{"game_database_password": "secret"', 'needs a JSON object'), ('["secret"]', 'needs a JSON object'), ('{"panel_admin": 1}', 'needs a JSON object'),
+                            ('{"game_password": "secret"}', 'nothing asks for game_password'), ('{}', 'nothing about game_database_password'),
+                            ('{"game_database_password": ""}', 'Give game_database_password a non-empty')):
+            with self.subTest(text=text), self.assertRaisesRegex(ValueError, words) as failure:
+                self.game('--mode', 'dm', '--mirror', *self.answers(text))
+            self.assertNotIn('secret', str(failure.exception))
+        self.assertFalse((self.root / 'scripts').exists())
+
+    @unittest.skipUnless(os.name == 'posix', 'the modes of files are for Linux')
+    def test_a_file_others_may_read(self):
+        options = self.answers({'game_database_password': 'x'})
+        self.file.chmod(0o640)
+        with self.assertRaisesRegex(ValueError, 'chmod 600'):
+            self.game('--mode', 'dm', '--mirror', *options)
+
+    def test_a_website_like_another_one(self):
+        old, state, setups = self.root / 'old', self.root / 'state', []
+        for name in ('community.json', 'mail.json', 'rating-key.php', 'webchat-1.json', 'map-uploads-1.json', 'music/a.mp3'):
+            (old / name).parent.mkdir(parents=True, exist_ok=True)
+            (old / name).write_text('old ' + name)
+        state.mkdir()
+        (state / 'mail.json').write_text('mine')
+        def setup(command, **kw):
+            setups.append(json.loads(kw['input']))
+            return subprocess.CompletedProcess(command, 0)
+        given = {'website_database_password': 'w', 'panel_admin': 'Szef', 'panel_password': 'long enough', 'game_database_password': 'for another command'}
+        with patch.object(install.subprocess, 'run', side_effect=setup), patch.object(install.shutil, 'which', return_value='/usr/bin/php'), \
+                patch.object(sys, 'stdin', io.StringIO(json.dumps(given))):
+            said = self.silent('web', self.root / 'site', '--server-id', 1, '--server-name', 'Test', '--mode', 'climb', '--data-dir', state,
+                               '--panel-settings', old, '--answers', '-')
+        self.assertEqual((setups[0]['config']['db']['pass'], setups[0]['admin'], setups[0]['password']), ('w', 'Szef', 'long enough'))
+        self.assertEqual({str(p.relative_to(state)).replace(os.sep, '/'): p.read_text() for p in state.rglob('*') if p.is_file()},
+                         {'community.json': 'old community.json', 'mail.json': 'mine', 'map-uploads-1.json': 'old map-uploads-1.json', 'music/a.mp3': 'old music/a.mp3'})
+        self.assertIn('3 files with the settings of the panel', said)
+
+    def test_every_file_of_the_panel_is_known(self):
+        """A new file of the private folder is a setting (PANEL_SETTINGS) or stands here: what belongs to the database or is made again."""
+        other = ('mail-worker', 'map-files', 'merges-done', 'rating-key', 'map-packages-shelf-', 'chat-hidden-', 'webchat-')
+        names = set()
+        for path in (install.ROOT / 'website').rglob('*.php'):
+            names |= set(re.findall(r"write_site_file\('([a-z-]+)", path.read_text('utf-8')))
+        self.assertGreater(len(names), 20)
+        self.assertEqual(sorted(n for n in names if n not in other and not any(re.split(r'[.*]', p)[0] == n for p in install.PANEL_SETTINGS)), [])
+
+
 class MySqlTest(unittest.TestCase):
     """The automatic setup is for MariaDB: on MySQL it changes nothing and says what to do."""
 
@@ -549,9 +641,16 @@ class AntiFakeGrantsTest(unittest.TestCase):
                 self.assertNotIn('af_db_', line)
             if "'zs_af_reader'@" in line and line.startswith('GRANT'):
                 self.assertTrue(line.startswith('GRANT SELECT ON `soldat_antifake`.`af_'), line)
-            if line.startswith('GRANT') and 'af_web_' in line:
-                self.fail('af_web_* only where the table is: ' + line)
+            if line.startswith('GRANT') and ('af_web_' in line or 'zs_account_' in line):
+                self.fail('af_web_* and the shared accounts only where the table is: ' + line)
         self.assertEqual(sql.count("table_name='af_web_requests'"), 1)
+        # the computers of the accounts: as hashes, for the worker alone
+        for table, columns in (('zs_account_aliases', 'alias_key,account_id'), ('zs_account_computers', 'computer,account_id'),
+                               ('zs_account_members', 'server_id,profile_id,born,account_id')):
+            self.assertIn(f"GRANT SELECT ({columns}) ON `soldat_stats`.`{table}` TO ''zs_af_worker''@''localhost''", sql)
+            self.assertEqual(sql.count(f'`{table}`'), 1)
+            self.assertNotIn(table, install.WEB_RIGHTS)
+            self.assertNotIn(table, install.PUBLIC_TABLES)
         for bad in (dict(panel_user='zs_af_worker'), dict(af_database='soldat_stats'), dict(reader_user='root'),
                     dict(worker_user='x;DROP'), dict(account_host="local'host")):
             with self.subTest(bad=bad), self.assertRaises(ValueError):
@@ -565,6 +664,7 @@ class AntiFakeGrantsTest(unittest.TestCase):
                        ('GRANT SELECT, INSERT, DELETE ON `soldat_antifake`.`afx_audit` TO `u`@`localhost`',),
                        ('GRANT SELECT (`server_id`, `profile_id`, `name`, `site_steam`, `steam_id`) ON `soldat_stats`.`zs_players` '
                         'TO `u`@`localhost`',),
+                       ('GRANT SELECT (`alias_key`, `account_id`) ON `soldat_stats`.`zs_account_aliases` TO `u`@`localhost`',),
                        ('GRANT SELECT, INSERT, UPDATE, DELETE ON `soldat_stats`.`zs_afpub_state` TO `u`@`localhost`',)],
             'panel': [usage, ('GRANT SELECT ON `soldat_antifake`.`afa_days` TO `u`@`localhost`',),
                       ('GRANT SELECT, INSERT ON `soldat_antifake`.`af_web_requests` TO `u`@`localhost`',)],
@@ -574,6 +674,7 @@ class AntiFakeGrantsTest(unittest.TestCase):
         bad = {
             'worker': ['GRANT SELECT (`points`) ON `soldat_stats`.`zs_players` TO `u`@`localhost`',
                        'GRANT SELECT ON `soldat_stats`.`zs_players` TO `u`@`localhost`',
+                       'GRANT SELECT (`net`) ON `soldat_stats`.`zs_account_computers` TO `u`@`localhost`',
                        'GRANT UPDATE ON `soldat_antifake`.`afx_audit` TO `u`@`localhost`',
                        'GRANT SELECT ON `soldat_antifake`.`af_db_meta` TO `u`@`localhost`',
                        'GRANT SELECT ON `soldat_antifake`.`af_web_servers` TO `u`@`localhost`'],

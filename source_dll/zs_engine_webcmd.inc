@@ -1,8 +1,9 @@
 { zs_engine_webcmd.inc - the commands typed in the chat of the website, [MySQL] WebCommands (part of zs_engine)
 
   tools/map_rotation.py writes a command as webcmd-<job>.txt beside the library, eight lines in UTF-8:
-    1, "player" or "admin", when it was sent (Unix seconds), the account of the one who asks (0 = none here), the key
-    of that person (32 hex digits: their own page of a list), their name, "!" or "/" and the command, an empty line
+    1, "player", "admin" or "moderator" (an admin's command a moderator may use), when it was sent (Unix seconds), the
+    account of the one who asks (0 = none here), the key of that person (32 hex digits: their own page of a list), their
+    name, "!" or "/" and the command, the page of the list it shows (empty = as the command says)
   and takes the answer back from webcmd-<job>.ans, one JSON object:
     v, state (WEB_STATES), cmd, page, pages, who (the accounts a player's command named), cut (more lines than fit),
     lines: [[colour as six hex digits, text], ...]
@@ -23,6 +24,7 @@ const
   WEB_LINES = 150;             { the longest answer }
   WEB_PEOPLE = 32;             { whose last list is remembered for /zs_next }
   WEB_BAN_MOST = 525600;       { the longest ban in minutes: a year }
+  WEB_BAN_MOD = 10080;         { ... of a moderator: a week }
 
 { a line of the answer }
 procedure TZSEngine.WebLine(const Text: AnsiString; Color: LongInt);
@@ -123,42 +125,70 @@ begin
     Result := WEB_BAN_MOST;
 end;
 
-{ one of WEB_SERVER; False = none of them. In the game nobody reads the name of an admin of the website: it is the
-  name of a login. audit.log has it }
-function TZSEngine.WebServerCommand(const Cmd: AnsiString; const W: TStringArray): Boolean;
+{ one of WEB_SERVER }
+function WebServerHas(const Cmd: AnsiString): Boolean;
 var
-  Rest, Target, Why, Others: AnsiString;
+  k: LongInt;
+begin
+  for k := 0 to High(WEB_SERVER) do
+    if HelpCommand(WEB_SERVER[k].Use) = '/' + Cmd then
+      Exit(True);
+  Result := False;
+end;
+
+{ one of WEB_SERVER; False = none of them. By: the player who has the right by their SteamID ([Rights]), 0 = somebody on
+  the website. In the game nobody reads the name of an admin of the website: it is the name of a login. audit.log has it }
+function TZSEngine.WebServerCommand(const Cmd: AnsiString; const W: TStringArray; By: LongInt): Boolean;
+var
+  Rest, Target, Why, Others, Title, Somebody: AnsiString;
   S, Minutes: LongInt;
   A: TZSAction;
+  Moderator: Boolean;
+
+  { a moderator does nothing to an admin of the server or of [Rights] }
+  function Above(S: LongInt): Boolean;
+  begin
+    Result := Moderator and (Live[S].Admin or (StaffRole(S) = 'admin'));
+    if Result then
+      Say(By, Live[S].Name + ' is an admin: a moderator cannot do that.', CLR_WARN);
+  end;
+
 begin
   Result := True;
+  if By > 0 then
+    Moderator := StaffRole(By) <> 'admin'
+  else
+    Moderator := WebAsk.Moderator;
+  Title := BoolToStr(Moderator, 'Moderator', 'Admin');
+  Somebody := BoolToStr(Moderator, 'A moderator', 'An admin');
   Rest := Trim(RestAfterWords(JoinWords(W), 1));
   if Cmd = 'players' then
-    CmdWebPlayers(Self)
+    CmdWebPlayers(Self, By)
   else if Cmd = 'say' then
   begin
     if Rest = '' then
-      Say(0, 'Usage: /say <text>', CLR_WARN)
+      Say(By, 'Usage: /say <text>', CLR_WARN)
     else
     begin
-      Broadcast('[Admin] ' + Rest, CLR_YOU);
-      Say(0, 'Said in the game: [Admin] ' + Rest, CLR_GOOD);
+      Broadcast('[' + Title + '] ' + Rest, CLR_YOU);
+      if By = 0 then
+        Say(0, 'Said in the game: [' + Title + '] ' + Rest, CLR_GOOD);
     end;
   end
   else if (Cmd = 'pm') and (Length(W) > 2) then
   begin
     S := ResolvePlayerSlot(Self, W[1], Why);
     if S < 1 then
-      Say(0, Why, CLR_WARN)
+      Say(By, Why, CLR_WARN)
     else
     begin
       Rest := Trim(RestAfterWords(JoinWords(W), 2));
-      Say(S, '[Message from an admin] ' + Rest, CLR_YOU);
-      Say(0, Format('Sent to %s: %s', [Live[S].Name, Rest]), CLR_GOOD);
+      Say(S, '[Message from ' + LowerCase(Somebody) + '] ' + Rest, CLR_YOU);
+      Say(By, Format('Sent to %s: %s', [Live[S].Name, Rest]), CLR_GOOD);
     end;
   end
   else if Cmd = 'pm' then
-    Say(0, 'Usage: /pm <player> <text> - a slot, #account or a part of the name in one word', CLR_WARN)
+    Say(By, 'Usage: /pm <player> <text> - a slot, #account or a part of the name in one word', CLR_WARN)
   else if (Cmd = 'nextmap') or ((Cmd = 'map') and (Rest <> '')) then
   begin
     Others := '';
@@ -170,36 +200,38 @@ begin
     else if not MapVoteFind(Rest, Target, Why, Others) then
       Target := '';
     if Target = '' then
-      Say(0, Why, CLR_WARN)
+      Say(By, Why, CLR_WARN)
     else
     begin
       MapVoteCancel;
-      Broadcast('An admin changes the map to ' + Target + '.', CLR_HINT);
+      Broadcast(Somebody + ' changes the map to ' + Target + '.', CLR_HINT);
       MvAction(ACT_MAP_CHANGE, Ord(Cmd = 'nextmap'), Target);
-      Say(0, 'The map changes to ' + Target + '.', CLR_GOOD);
+      if By = 0 then
+        Say(0, 'The map changes to ' + Target + '.', CLR_GOOD);
       if Others <> '' then
-        Say(0, Others, CLR_HINT);
+        Say(By, Others, CLR_HINT);
     end;
   end
   else if Cmd = 'restart' then
   begin
-    Broadcast('An admin starts this map again.', CLR_HINT);
+    Broadcast(Somebody + ' starts this map again.', CLR_HINT);
     MvAction(ACT_RESTART, 0, '');
-    Say(0, 'The map starts again.', CLR_GOOD);
+    if By = 0 then
+      Say(0, 'The map starts again.', CLR_GOOD);
   end
   else if Cmd = 'kick' then
   begin
     if Rest = '' then
-      Say(0, 'Usage: /kick <player> - a slot, #account or a part of the name; /players lists them', CLR_WARN)
+      Say(By, 'Usage: /kick <player> - a slot, #account or a part of the name; /players lists them', CLR_WARN)
     else
     begin
       S := ResolvePlayerSlot(Self, Rest, Why);
       if S < 1 then
-        Say(0, Why, CLR_WARN)
-      else
+        Say(By, Why, CLR_WARN)
+      else if not Above(S) then
       begin
-        KickPlayer(S, 'An admin removed you from the server.');
-        Say(0, Live[S].Name + ' was removed from the server.', CLR_GOOD);
+        KickPlayer(S, Somebody + ' removed you from the server.');
+        Say(By, Live[S].Name + ' was removed from the server.', CLR_GOOD);
       end;
     end;
   end
@@ -209,23 +241,25 @@ begin
     if Length(W) > 2 then
       Minutes := WebBanMinutes(W[2]);
     if Minutes < 1 then
-      Say(0, 'Usage: /ban <player> <time: 30m, 12h or 7d> [reason] - a slot, #account or a part of the name in one word',
+      Say(By, 'Usage: /ban <player> <time: 30m, 12h or 7d> [reason] - a slot, #account or a part of the name in one word',
         CLR_WARN)
+    else if Moderator and (Minutes > WEB_BAN_MOD) then
+      Say(By, 'A moderator can ban for at most 7 days; an admin can ban for longer.', CLR_WARN)
     else
     begin
       S := ResolvePlayerSlot(Self, W[1], Why);
       if S < 1 then
-        Say(0, Why, CLR_WARN)
-      else
+        Say(By, Why, CLR_WARN)
+      else if not Above(S) then
       begin
         Rest := Trim(RestAfterWords(JoinWords(W), 3));
         if Rest = '' then
-          Rest := 'an admin''s decision';
+          Rest := LowerCase(Somebody) + '''s decision';
         A := NewAction(ACT_BAN, S, 0, Rest);
         A.P1 := Minutes;
         if EmitAction(A) then
           Live[S].PendingKick := True;
-        Say(0, Format('%s is banned for %s: %s', [Live[S].Name, FormatDurationShort(Minutes * 60), Rest]), CLR_GOOD);
+        Say(By, Format('%s is banned for %s: %s', [Live[S].Name, FormatDurationShort(Minutes * 60), Rest]), CLR_GOOD);
       end;
     end;
   end
@@ -243,7 +277,7 @@ var
   W: TStringArray;
   Text, Cmd, State, Who, Line, Hex: AnsiString;
   Admin, Known: Boolean;
-  Src, k, Page, Pages: LongInt;
+  Src, k, Page, Pages, Wanted: LongInt;
   Kind: TWebKind;
 begin
   Result := '';
@@ -259,7 +293,10 @@ begin
     Text := Copy(Trim(Utf8ToCp(Text, Cfg.SourceCodepage)), 1, WEB_CMD_TEXT);
     if (Length(Text) < 2) or not (Text[1] in ['!', '/']) then
       Exit;
-    Admin := L[1] = 'admin';
+    Admin := (L[1] = 'admin') or (L[1] = 'moderator');
+    Wanted := 0;
+    if L.Count > 7 then
+      Wanted := StrToIntDef(L[7], 0);
     W := SplitWords(Text);
     W[0] := NormalizeCommand(W[0]);
     Cmd := BareCommand(W[0]);
@@ -271,6 +308,7 @@ begin
     WebAsk := Default(TWebAsk);
     WebAsk.Thread := GetCurrentThreadId;
     WebAsk.Admin := Admin;
+    WebAsk.Moderator := L[1] = 'moderator';
     WebAsk.Name := Copy(Trim(Utf8ToCp(L[5], Cfg.SourceCodepage)), 1, 40);
     WebAsk.Viewer := DB.IndexOfId(StrToIntDef(L[3], 0));
     WebPerson(Copy(L[4], 1, 64) + BoolToStr(Admin, 'a', 'p'), False);
@@ -287,7 +325,8 @@ begin
       State := 'game'
     else
     begin
-      if Admin then
+      { as in the game: what a player may ask as well is no command of an admin }
+      if Admin and (WebServerHas(Cmd) or (Kind in [wkAdmin, wkPanel])) then
       begin
         Line := '/' + Cmd;
         for k := 1 to High(W) do
@@ -317,6 +356,13 @@ begin
           else if Admin and AdminCommand(0, W, SRC_COMMAND) then
           else
             Known := ExecuteCommand(Self, 0, W, Src, Admin);
+          { the page the website asked for instead of the one the list opened with }
+          if Known and WebAsk.Listed and (Wanted > 0) and (Wanted <> WebAsk.State.Page) and (WebAsk.State.Pages > 1) then
+          begin
+            WebAsk.Lines := nil;
+            WebAsk.Cut := False;
+            ExecuteCommand(Self, 0, SplitWords('/zs_page ' + IntToStr(Wanted)), SRC_COMMAND, Admin);
+          end;
         except
           on Ex: Exception do
           begin

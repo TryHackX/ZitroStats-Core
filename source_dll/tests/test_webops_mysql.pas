@@ -65,6 +65,27 @@ begin
   Result := False;
 end;
 
+{ the people of zs_web_staff as the engine has them, waited for }
+function Staff(const Want: AnsiString; Seconds: LongInt): Boolean;
+var
+  T0: QWord;
+  A: TZSAction;
+  S: AnsiString;
+  k: LongInt;
+begin
+  T0 := GetTickCount64;
+  repeat
+    while Engine.PopAction(A) do ;
+    S := '';
+    for k := 0 to High(Engine.StaffWeb) do
+      S := S + Engine.StaffWeb[k].Steam + ':' + BoolToStr(Engine.StaffWeb[k].Admin, 'admin', 'moderator') + ':' +
+        Engine.StaffWeb[k].Words + '|';
+    Result := S = Want;
+    if not Result then
+      Sleep(250);
+  until Result or (GetTickCount64 - T0 > QWord(Seconds) * 1000);
+end;
+
 function Ask(const Action, Value, Reason: AnsiString): Int64;
 begin
   C.Exec('INSERT INTO zs_climb_decisions (server_id, run_id, action, reason, admin, map_name, value) VALUES (' +
@@ -241,8 +262,15 @@ begin
     L.Free;
   end;
   SetCurrentDir(Root);
+  { 7.32.0: the people the panel of the website gave a role, as website/tools/community.sql makes the table }
+  C.Exec('CREATE TABLE zs_web_staff (steam_id64 BIGINT UNSIGNED NOT NULL PRIMARY KEY, role ENUM(''moderator'',''admin'') NOT NULL ' +
+    'DEFAULT ''moderator'', commands TEXT NOT NULL, added_by VARCHAR(64) NOT NULL DEFAULT '''', created INT UNSIGNED NOT NULL) ' +
+    'ENGINE=InnoDB DEFAULT CHARSET=utf8mb4');
+  C.Exec('INSERT INTO zs_web_staff (steam_id64, role, commands, created) VALUES (76561197960268729, ''moderator'', ' +
+    '''players kick'', 1), (76561197960268730, ''admin'', ''zs_perf searchall'', 1)');
   StartEngine;
   Check('a primary engine ready and writable', Engine.IsReady and not Engine.IsReadOnly);
+  Check('the game reads the people of the panel', Staff('S3001:moderator: players kick |S3002:admin: zs_perf searchall |', 40));
   Check('a row taken before and never answered: unknown, not applied again',
     WaitFor('SELECT LEFT(result, 8) FROM zs_climb_decisions WHERE id = ' + IntToStr(Stale), 'unknown:', 40));
   Check('...and it has its date', Scalar('SELECT applied_at IS NOT NULL FROM zs_climb_decisions WHERE id = ' +
@@ -396,6 +424,10 @@ begin
   Good := StrToInt64(Scalar('SELECT LAST_INSERT_ID()'));
   Check('a request with an old hash is refused', WaitFor('SELECT LEFT(result, 36) FROM zs_settings_requests WHERE id = ' +
     IntToStr(Bad), 'refused: settings.ini was changed on', 40));
+  { a role taken away and commands changed on the website reach the running game too }
+  C.Exec('DELETE FROM zs_web_staff WHERE steam_id64 = 76561197960268730');
+  C.Exec('UPDATE zs_web_staff SET commands = ''players kick say pm'' WHERE steam_id64 = 76561197960268729');
+  Check('... and what changed there since', Staff('S3001:moderator: players kick say pm |', 60));
   Check('a change of two keys is done', WaitFor('SELECT LEFT(result, 47) FROM zs_settings_requests WHERE id = ' +
     IntToStr(Good), 'done: 2 setting(s) changed and loaded (the old ', 40));
   Check('the changes for the history of the website', Scalar('SELECT changes LIKE ''%"HUD.RefreshSeconds": {"old": "3", ' +

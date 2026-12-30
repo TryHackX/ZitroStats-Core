@@ -308,7 +308,7 @@ function map_overview(string $map, string $heading, array $tiles, string $viewer
     bool $runViewer = false, string $wideTile = ''): void
 {
     // the heart and the "+" of the lists right of the name; the downloads, the rotation and the requests on the right
-    $heart = community_list_heart(server_id(), $map, null, 'map-title-fav', false) . list_add_button(server_id(), $map, 'map-title-list', true);
+    $heart = map_acts(community_list_heart(server_id(), $map, null, 'map-title-fav', false), list_add_button(server_id(), $map, 'map-title-list', true));
     // the public lists that keep the map, a link to them in the directory
     $onLists = lists_with_map(server_id(), $map);
     if ($onLists > 0) $links .= '<a class="chip" href="' . h(url(['p'=>'lists', 'map'=>$map])) . '">' . site_icon('lists') . ' ' . h(t('ml_on_lists', fmt_num($onLists))) . '</a>';

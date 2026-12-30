@@ -189,21 +189,20 @@ function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null
     return map_preview_link($map, $sid, map_thumb($map, $size, $sid));
 }
 
-// Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart of a
-// signed-in player (the tables of runs and records; a guest gets none there, the pages of maps show him the
-// link to the sign-in); $tail: more marks (the mode). In a table the heart and the marks stand at the right
-// end of the cell, one under another from row to row (style.css). $link false: the name without the link
-// of a map with no statistics (as the map rotation and "All maps" show such a map).
+// Keep the preview and the statistics page as independent keyboard and touch targets. $heart: the heart and the "+" of
+// the lists of a signed-in player (the tables of runs and records; a guest gets none there, the pages of maps show him
+// the link to the sign-in); $tail: more marks (the mode). In a table the marks stand at the right end of the cell, one
+// under another from row to row (style.css). $link false: the name without the link of a map with no statistics (as the
+// map rotation and "All maps" show such a map).
 function map_cell(string $map, string $size = 'xs', ?int $origin = null, ?string $mode = null, bool $heart = true, string $tail = '', bool $link = true, string $after = ''): string
 {
     $sid = $origin ?? server_id();
     $href = url(['s'=>$sid,'p'=>'map','map'=>$map,'mode'=>$mode]);
-    $end = ($heart ? community_list_heart($sid, $map, null, '', true, false) : '').$after;
+    $acts = $heart ? map_acts(community_list_heart($sid, $map, null, '', true, false), list_add_button($sid, $map)) : '';
     $name = $link ? '<a href="'.h($href).'">'.h($map).'</a>' : '<span class="mapname-text">'.h($map).'</span>';
-    // the heart and what follows the name ($after: the "+" of a list) right after the name; the marks ($tail: the
-    // mode of a run) keep their place at the end of the cell, one under another down the table
-    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).$name
-        .($end !== '' ? '<span class="mapname-tail">'.$end.'</span>' : '')
+    // the heart, the "+" and what else follows the name ($after) right after it; the marks ($tail: the mode of a run)
+    // keep their place at the end of the cell, one under another down the table
+    return '<span class="mapname">'.map_thumb_preview($map,$size,$sid).$name.$acts.$after
         .($tail !== '' ? '<span class="mapname-marks">'.$tail.'</span>' : '').'</span>';
 }
 

@@ -83,8 +83,9 @@ function afpub_cache(string $key, ?array $set = null): ?array
 }
 
 // The list of a period (days, 0 = all the set holds): one row an account - name, the last visit, its end, visits,
-// time, the servers' mask, the profile linked through Steam (only that one is a link) - newest first, at most
-// afpub_limit() rows, without the hidden ones and those who played less than AFPUB_MIN_SECONDS in the period.
+// time, the servers' mask, the profile (by Steam, else by the computer, as the game finds an account; a name alone is no
+// link) - newest first, at most afpub_limit() rows, without the hidden ones and those who played less than AFPUB_MIN_SECONDS in
+// the period.
 function afpub_list(string $span): array
 {
     if (!in_array($span, AFPUB_SPANS, true)) $span = '7';
@@ -126,7 +127,9 @@ function afpub_list(string $span): array
             $end = (int) afpub_unix((string) $v['started']) + (int) $v['seconds'];
             $ends[$id] = max($ends[$id] ?? 0, $end);
         }
-        foreach (rows('SELECT account_id, server_id, profile_id FROM zs_afpub_profiles WHERE how = 1 AND account_id IN (' . $in . ') ORDER BY server_id, profile_id', $chunk) as $p) {
+        // of several profiles the one that played last
+        foreach (rows('SELECT p.account_id, p.server_id, p.profile_id FROM zs_afpub_profiles p JOIN zs_players z ON z.server_id = p.server_id AND z.profile_id = p.profile_id
+            WHERE p.how IN (1, 2) AND p.account_id IN (' . $in . ') ORDER BY p.how, z.last_seen DESC, p.server_id, p.profile_id', $chunk) as $p) {
             $links[(int) $p['account_id']] = $links[(int) $p['account_id']] ?? [(int) $p['server_id'], (int) $p['profile_id']];
         }
     }

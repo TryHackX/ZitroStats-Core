@@ -227,7 +227,7 @@ function af_system_players(array $st): void
     $game = $scope === -1 ? t('af_game_unknown') : t('af_game_scope_' . $scope);
     echo '<section class="card"><form class="form af-two" method="post" action="' . h(af_url('afsystem')) . '">'
         . csrf_field() . '<input type="hidden" name="tab" value="players"><div class="af-cols"><div><h2>' . site_icon('community') . h(t('af_pub_title')) . '</h2>'
-        . '<label class="check"><input type="checkbox" name="pub_visitors" value="1"' . ($site['pub_visitors'] ? ' checked' : '') . '> ' . h(t('af_pub_visitors')) . '</label>'
+        . '<label class="check switch"><input type="checkbox" name="pub_visitors" value="1"' . ($site['pub_visitors'] ? ' checked' : '') . '> ' . h(t('af_pub_visitors')) . '</label>'
         . '<p class="dim small">' . h(t('af_pub_game', $game)) . '</p>'
         . '<label class="check"><input type="checkbox" name="confirm" value="1"> ' . h(t('af_pub_confirm')) . '</label>'
         . '<label class="check"><input type="checkbox" name="pub_unknown_ok" value="1"' . ($site['pub_unknown_ok'] ? ' checked' : '') . '> ' . h(t('af_pub_unknown')) . '</label>'
@@ -236,7 +236,7 @@ function af_system_players(array $st): void
         . af_select('visitors_span', t('af_pub_span'), ['1' => t('af_span_24h'), '7' => t('af_span_days', 7), '30' => t('af_span_days', 30), '0' => t('af_span_all')], (string) $site['visitors_span'])
         . '<p class="dim small">' . h(t('af_pub_note')) . '</p>'
         // "My AntiFake data", off by default
-        . '</div><div><h2>' . site_icon('af_overview') . h(t('af_own_title')) . '</h2><label class="check"><input type="checkbox" name="own_view" value="1"' . ($site['own_view'] ? ' checked' : '') . '> ' . h(t('af_own_switch')) . '</label>'
+        . '</div><div><h2>' . site_icon('af_overview') . h(t('af_own_title')) . '</h2><label class="check switch"><input type="checkbox" name="own_view" value="1"' . ($site['own_view'] ? ' checked' : '') . '> ' . h(t('af_own_switch')) . '</label>'
         . '<label class="check"><input type="checkbox" name="confirm_own" value="1"> ' . h(t('af_own_confirm')) . '</label><p class="dim small">' . h(t('af_own_switch_note')) . '</p></div></div>'
         . admin_reauth_guard(true, 'switches') . '<button class="primary" name="do" value="switches">' . site_icon('save') . h(t('af_save')) . '</button></form></section>';
 }
@@ -248,7 +248,7 @@ function af_system_privacy(): void
     $a = af_archive_status()['state'];
     echo '<section class="card"><form class="form af-two" method="post" action="' . h(af_url('afsystem')) . '">'
         . csrf_field() . '<input type="hidden" name="tab" value="privacy"><div class="af-cols"><div><h2>' . site_icon('hidden') . h(t('af_privacy_panel')) . '</h2>'
-        . '<label class="check"><input type="checkbox" name="mask_default" value="1"' . ($site['mask_default'] ? ' checked' : '') . '> ' . h(t('af_mask_default')) . '</label>'
+        . '<label class="check switch"><input type="checkbox" name="mask_default" value="1"' . ($site['mask_default'] ? ' checked' : '') . '> ' . h(t('af_mask_default')) . '</label>'
         . '<label>' . h(t('af_reveal_minutes')) . ' <input type="number" name="reveal_minutes" min="5" max="120" value="' . (int) $site['reveal_minutes'] . '"></label>'
         . '<label>' . h(t('af_audit_days')) . ' <input type="number" name="audit_days" min="90" max="730" value="' . (int) $site['audit_days'] . '"></label>'
         . '</div><div><h2>' . site_icon('lock') . h(t('af_privacy_page')) . '</h2>'

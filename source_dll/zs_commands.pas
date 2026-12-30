@@ -132,7 +132,10 @@ function TeamFromText(const Text: AnsiString): LongInt;
 function BareCommand(const Word: AnsiString): AnsiString;
 function WebListsFree(E: TZSEngine): Boolean;
 function WebCommandsJson(E: TZSEngine): AnsiString;
-procedure CmdWebPlayers(E: TZSEngine);
+{ Slot: 0 = the website }
+procedure CmdWebPlayers(E: TZSEngine; Slot: LongInt);
+{ the command of the admins whose list the player of the slot has open, '' = none that only admins may page through }
+function OpenAdminList(E: TZSEngine; Slot: LongInt): AnsiString;
 
 implementation
 
@@ -1775,6 +1778,16 @@ begin
     QK_WEBLIST: if ListsOn(E) then ListWebList(E, Slot, StrToIntDef(Query, 0), Page);
     QK_RANKEDMAPS: ListRankedMaps(E, Slot, Page);
     QK_HELP: CmdZitro(E, Slot, Query, Page, CallerAdmin);
+  end;
+end;
+
+function OpenAdminList(E: TZSEngine; Slot: LongInt): AnsiString;
+begin
+  case StateOf(E, Slot)^.LastQueryKind of
+    QK_CLIMBPENDING: Result := 'climb_pending';
+    QK_SEARCH_ADMIN: Result := 'searcha';
+  else
+    Result := '';
   end;
 end;
 

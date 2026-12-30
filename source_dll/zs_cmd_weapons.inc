@@ -510,6 +510,18 @@ begin
     Result := '-';
 end;
 
+const
+  WEAPON_GROUPS: array[0..2] of TMetricGroup = (
+    (Title: 'Weapon Metrics'; Names: 'kills, deaths, kd, acc, hs, hs%, dmg, dmgtaken, dmgratio, time, shots, hits, ' +
+      'longest, avgdist (average kill distance), ttk (average time to kill), vestkills, killeq, ' +
+      'deatheq (damage as kills / deaths), dmgperkill, dmgperdeath, kdmgratio, longesthit, ' +
+      'hitdist (the hits'' distance), hitair, killair (how long the bullets flew)'; Color: nil; When: mwAlways),
+    (Title: 'Picks'; Names: 'picks, pick% (share of its group: the primaries, or socom/knife/saw/law), alphapicks, ' +
+      'bravopicks (spawns with the weapon on that team)'; Color: nil; When: mwServer),
+    (Title: 'Reload Metrics'; Names: 'reloads, reloadtime (average), finished (% run through), ' +
+      'progress (how far one gets), rdeaths, rdeath% (killed reloading), manual (% with rounds left), ' +
+      'dropped (rounds lost), reloading (time spent reloading)'; Color: nil; When: mwAlways));
+
 procedure TopWeaponsByHelp(E: TZSEngine; Slot: LongInt);
 const
   W = LINE_W;
@@ -519,17 +531,7 @@ begin
   Out(E, Slot, '!topweapons [page] = !topweaponsby kills   !topweapons <weapon> [page] = the players with it', CLR_HINT);
   Out(E, Slot, 'Sorted by the first metric, ties broken by the next ones.', CLR_SUBHEADER);
   Rule(E, Slot, W);
-  Out(E, Slot, '[Weapon Metrics]', CLR_HEADER);
-  Out(E, Slot, '  kills, deaths, kd, shots, hits, acc, hs, hs%, dmg, dmgtaken, dmgratio, time', WHITE);
-  Out(E, Slot, '  avgdist (average kill distance), ttk (average time to kill), vestkills, longest', WHITE);
-  Out(E, Slot, '  picks, pick% (share of its group: the primaries, or socom/knife/saw/law)', WHITE);
-  Out(E, Slot, '  killeq, deatheq (damage as kills / deaths), dmgperkill, dmgperdeath, kdmgratio', WHITE);
-  Out(E, Slot, '  alphapicks, bravopicks (spawns with the weapon on that team)', WHITE);
-  Out(E, Slot, '  longesthit, hitdist (the hits'' distance), hitair, killair (how long the bullets flew)', WHITE);
-  Out(E, Slot, '[Reload Metrics]', CLR_HEADER);
-  Out(E, Slot, '  reloads, reloadtime (average), finished (% run through), progress (how far one gets)', WHITE);
-  Out(E, Slot, '  rdeaths, rdeath% (killed reloading), manual (% with rounds left), dropped (rounds lost)', WHITE);
-  Out(E, Slot, '  reloading (time spent reloading)', WHITE);
+  MetricGroups(E, Slot, WEAPON_GROUPS, False, True, True);
   Footer(E, Slot, W);
   Out(E, Slot, 'A value that means nothing for a weapon (the accuracy of a knife) is "-" and comes last.', CLR_HINT);
 end;
@@ -1511,20 +1513,7 @@ begin
   end;
   Out(E, Slot, 'Best first by the first metric, ties broken by the next ones.', CLR_SUBHEADER);
   Rule(E, Slot, LINE_W);
-  Out(E, Slot, '[Weapon Metrics]', CLR_HEADER);
-  Out(E, Slot, '  kills, deaths, kd, shots, hits, acc, hs, hs%, dmg, dmgtaken, dmgratio, time, longest', WHITE);
-  Out(E, Slot, '  killeq, deatheq (damage as kills / deaths), dmgperkill, dmgperdeath, kdmgratio', WHITE);
-  Out(E, Slot, '  longesthit, hitdist (the hits'' distance), hitair, killair (how long the bullets flew)', WHITE);
-  Out(E, Slot, '  avgdist (average kill distance), ttk (average time to kill), vestkills', WHITE);
-  if Server then
-  begin
-    Out(E, Slot, '  picks, pick% (share of its group: the primaries, or socom/knife/saw/law)', WHITE);
-    Out(E, Slot, '  alphapicks, bravopicks (spawns with the weapon on that team)', WHITE);
-  end;
-  Out(E, Slot, '[Reload Metrics]', CLR_HEADER);
-  Out(E, Slot, '  reloads, reloadtime (average), finished (% run through), progress (how far one gets)', WHITE);
-  Out(E, Slot, '  rdeaths, rdeath% (killed reloading), manual (% with rounds left), dropped (rounds lost)', WHITE);
-  Out(E, Slot, '  reloading (time spent reloading)', WHITE);
+  MetricGroups(E, Slot, WEAPON_GROUPS, False, Server, True);
   Footer(E, Slot, LINE_W);
   Out(E, Slot, 'A value that means nothing for a weapon (the accuracy of a knife) is "-" and comes last.', CLR_HINT);
   if not Server then

@@ -130,6 +130,8 @@ type
     HudText: AnsiString;
     HudSentTick: LongInt;
     Welcomed: Boolean;
+    { [Rights]: Steam has confirmed the player in this visit; the player was told of their commands }
+    SteamSaid, StaffTold: Boolean;
     { the messages of the website (zs_inbox; zs_mysql: InboxTick, InboxCommand): the number the asks of
       this player carry, the profile they were for, the last answer of the mirror thread (its state, whether the
       member wants no notices, the unread ones, the newest one, who sent them (newest first, InboxPackNames) and how
@@ -531,6 +533,7 @@ type
     Running: Boolean;
     Thread: TThreadID;             { only the lines this thread says belong to it }
     Admin: Boolean;
+    Moderator: Boolean;            { an admin's command of a moderator of the website }
     Name: AnsiString;              { who: for audit.log }
     Viewer: LongInt;               { the account of the one who asks: its index, -1 = none }
     State: TSlotExtra;             { their last list, for /zs_next }
@@ -542,6 +545,13 @@ type
     Cut: Boolean;                  { there were more lines than an answer has }
     Who: array of LongInt;         { the ids of the accounts the command named }
   end;
+  { [Rights] (zs_engine_staff.inc): somebody with commands of the admins by their SteamID }
+  TStaffRow = record
+    Steam: AnsiString;             { as NormalizeSteam gives it }
+    Admin: Boolean;                { the role: admin, else moderator }
+    Words: AnsiString;             { the commands without ! and /, ' kick say '; ' * ' = see STAFF_NAMED }
+  end;
+  TStaffRows = array of TStaffRow;
   { the last list of somebody on the website }
   TWebPerson = record
     Key: AnsiString;
@@ -690,6 +700,14 @@ type
     { [MySQL] WebCommands: the last lists of the visitors, webcmd.json as it was written last ('-' = there is none), when
       the files are looked for again }
     FWebPeople: array of TWebPerson;
+    { [Rights]: the people of settings.ini, and what the players of the slots may use now; the game thread reads the
+      second one (StaffMay) }
+    FStaffFile: TStaffRows;
+    FStaffLock: TRTLCriticalSection;
+    FStaffSlots: array[1..MAX_PLAYERS] of record
+      Words: AnsiString;
+      Admin: Boolean;
+    end;
     FWebList: AnsiString;
     FWebCmdNext, FWebListNext: Int64;
     FPlaces: LongInt;                  { Game.MaxPlayers, 0 = not known yet }
@@ -1262,6 +1280,8 @@ type
     WebLists: TWebMapLists;
     WebListsState: LongInt;
     WebListsTime: TDateTime;
+    { [Rights]: the people of the website's panel, as the mirror thread last read them (StaffSet) }
+    StaffWeb: TStaffRows;
     { /zs_reload counts up: what the mirror thread gave up on is tried again }
     ConfigReloads: LongInt;
 
@@ -1347,7 +1367,16 @@ type
     procedure WebLine(const Text: AnsiString; Color: LongInt);
     procedure WebNamed(Idx: LongInt);
     procedure WebPerson(const Key: AnsiString; Keep: Boolean);
-    function WebServerCommand(const Cmd: AnsiString; const W: TStringArray): Boolean;
+    function WebServerCommand(const Cmd: AnsiString; const W: TStringArray; By: LongInt = 0): Boolean;
+    { [Rights]: zs_engine_staff.inc. StaffForget, StaffMay and StaffServer are for the game thread as well }
+    procedure StaffSettings;
+    procedure StaffSet(const Rows: TStaffRows);
+    procedure StaffSlot(S: LongInt);
+    procedure StaffForget(S: LongInt);
+    function StaffMay(S: LongInt; const Word: AnsiString): Boolean;
+    function StaffServer(S: LongInt; const Word: AnsiString): Boolean;
+    function StaffUses(S: LongInt; const Word: AnsiString): Boolean;
+    function StaffRole(S: LongInt): AnsiString;
     function WebRun(const Raw: AnsiString): AnsiString;
     procedure WebListWrite;
     procedure PollWebCommands(NowMs: Int64);
@@ -1695,6 +1724,7 @@ begin
   FEvents := TEventQueue.Create;
   InitCriticalSection(FActionLock);
   InitCriticalSection(StateLock);
+  InitCriticalSection(FStaffLock);
   Warnings := TStringList.Create;
   Suspects := TStringList.Create;
   PerfSince := Now;
@@ -1749,6 +1779,7 @@ begin
   Suspects.Free;
   Warnings.Free;
   DoneCriticalSection(FBalLock);
+  DoneCriticalSection(FStaffLock);
   DoneCriticalSection(StateLock);
   DoneCriticalSection(FActionLock);
   FEvents.Free;
@@ -2913,6 +2944,7 @@ end;
 {$I zs_engine_balance_view.inc}
 {$I zs_engine_webfiles.inc}
 {$I zs_engine_webcmd.inc}
+{$I zs_engine_staff.inc}
 {$I zs_engine_mapvote.inc}
 {$I zs_engine_climb.inc}
 {$I zs_engine_climb_runs.inc}

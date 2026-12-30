@@ -2,7 +2,8 @@
 // php tests/website/climb_maps_list.php: the list of climb maps for somebody who looks for a map to start with. The filter of
 // the difficulty works together with the kind and the search and stays in every link of the page; "Easiest first" puts the
 // maps without a difficulty last, among equally easy ones the most finished, then the shortest first, and wins over a column
-// chosen before it. And what a visitor reads where something is missing names no setting of the game server.
+// chosen before it. The dates have their hours, and wherever a heart stands beside a map the "+" stands with it. And what a
+// visitor reads where something is missing names no setting of the game server.
 declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/sqlite.inc';
@@ -39,7 +40,7 @@ db()->exec('CREATE TABLE zs_maps (server_id INT, name TEXT, plays INT, kills INT
 foreach ([['short', 'normal', 1, 1, 300, 5], ['long', 'normal', 1, 1, 9000, 90], ['loved', 'normal', 1, 7, 9900, 20], ['norecord', 'normal', 1, 1, 0, 1],
     ['unrated', 'normal', 0, 9, 200, 400], ['medium', 'normal', 2, 2, 400, 3], ['team', 'coop', 1, 2, 500, 2], ['teamhard', 'coop', 3, 2, 500, 2]] as [$name, $kind, $tier, $done, $ticks, $runs]) {
     q('INSERT INTO zs_climb_maps (server_id, map_name, kind, tier, tier_used, runs, finishes, resets, seconds, checkpoints, pure_finishers, save_finishers, pure_wr_ticks, pure_wr_id,
-        save_wr_ticks, save_wr_id, first_date) VALUES (1, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, 0, ?, 1, 0, 0, \'2026-01-01\')', [$name, $kind, $tier, $tier, $runs, $done, $ticks]);
+        save_wr_ticks, save_wr_id, first_date) VALUES (1, ?, ?, ?, ?, ?, 1, 0, 0, 0, ?, 0, ?, 1, 0, 0, \'2026-01-01 21:07:00\')', [$name, $kind, $tier, $tier, $runs, $done, $ticks]);
 }
 db()->exec("INSERT INTO zs_maps VALUES (1, 'short', 3, 0, 2, 600, '2026-01-01 10:00:00')");
 
@@ -84,6 +85,23 @@ $climb = $heads($html([], 'maps_all_list'));
 $GLOBALS['mode'] = 'ctf';
 same($climb + 2, $heads($html([], 'maps_all_list')), 'matches and kills only where fights count');
 
+// ---- the hour stands with the day, and the "+" with the heart
+$GLOBALS['mode'] = 'climb';
+same(8, preg_match_all('~<td[^>]*map-when[^>]*>(?:(?!</td>).)*21:07~s', $html([])), 'the hour of the first finish');
+same(1, preg_match_all('~<td[^>]*>(?:(?!</td>).)*10:00~s', $html([], 'maps_all_list')), 'the hour of the last play');
+$hearts = 0;
+foreach (array_merge(glob(ZS_ROOT . '/pages/*.php'), glob(ZS_ROOT . '/lib/*.php')) as $file) {
+    // the heart of a tile of the favourites and the one in the window of the lists stand alone
+    preg_match_all('~^.*(?<!function )community_(?:list_)?heart\(\$?(?!.*(?:fav-tile-heart|ml-heart)).*$~m', aft_source($file), $m);
+    foreach ($m[0] as $line) {
+        if (str_contains($line, 'return community_heart(')) continue;
+        $hearts++;
+        check((bool) preg_match('~map_acts\(community_(?:list_)?heart\(.*list_add_button\(~', $line), basename($file) . ': the "+" stands with the heart: ' . trim($line));
+    }
+}
+check($hearts >= 10, "the hearts are found: $hearts");
+$GLOBALS['mode'] = 'ctf';
+
 // ---- what is missing, for a visitor and for an admin
 $used = [];
 foreach (array_merge(glob(ZS_ROOT . '/pages/*.php'), glob(ZS_ROOT . '/lib/*.php')) as $file) {
@@ -100,4 +118,4 @@ foreach (['en', 'pl'] as $GLOBALS['ZS_LANG']) {
         check((bool) preg_match($setting, public_note($all, $detail)), "$all in {$GLOBALS['ZS_LANG']}: an admin reads which one it is");
     }
 }
-echo "climb maps: the difficulty, the easiest first, the words of the order; notes without settings for visitors OK\n";
+echo "climb maps: the difficulty, the easiest first, the words of the order, hours, hearts with their plus; notes without settings for visitors OK\n";

@@ -182,7 +182,7 @@ function page_allmaps(array $group = []): void
             . ($many ? '<label class="allmap-check" hidden><input type="checkbox" value="' . h($name) . '" data-ml-check><span class="sr-only">'
                 . h(t('ml_select_map', $name)) . '</span></label>' : '') . '</div>'
             . '<div class="allmap-body"><div class="allmap-title"><strong class="allmap-name" title="' . h($name) . '">' . $caption . '</strong>'
-            . community_list_heart($sid, $name, $favs) . list_add_button($sid, $name) . '</div>'
+            . map_acts(community_list_heart($sid, $name, $favs), list_add_button($sid, $name)) . '</div>'
             . '<span class="allmap-meta">' . h(allmaps_size_text((int) $index['sizes'][$i])) . ' · <time datetime="' . h(date('Y-m-d', $index['times'][$i])) . '">'
             . h(date('Y-m-d', $index['times'][$i])) . '</time>'
             // the measure the cards are ordered by

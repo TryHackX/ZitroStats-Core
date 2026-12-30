@@ -159,13 +159,18 @@ class Commands(threading.Thread):
     def send(self,name,job):
         """Gives a request to the script; what is wrong with it is its answer at once."""
         text,who,key,viewer,ctx=(job.get(k) for k in ('text','name','key','viewer','ctx'))
+        page=job.get('page',0)
         if not (isinstance(text,str) and 2<=len(text)<=200 and text[0] in '!/' and text.isprintable()
                 and isinstance(who,str) and len(who)<=80 and (who=='' or who.isprintable())
-                and isinstance(key,str) and TOKEN.fullmatch(key) and type(viewer) is int and 0<=viewer<2**31):
+                and isinstance(key,str) and TOKEN.fullmatch(key) and type(viewer) is int and 0<=viewer<2**31
+                and type(page) is int and 0<=page<10**6):
             return self.answer(name,dict(state='failed'),ctx)
         home=self.homes.get(job.get('to'))
         if home is None: return self.answer(name,dict(state='none'),ctx)
-        lines=['1','admin' if job.get('admin') is True else 'player',str(int(time.time())),str(viewer),key,who,text,'']
+        # the last line: a page of the list the command shows
+        # an admin's command of a moderator: ZitroStats keeps its limits (no ban over a week, nothing against an admin)
+        kind='player' if job.get('admin') is not True else 'moderator' if job.get('mod') is True and job.get('to')=='zs' else 'admin'
+        lines=['1',kind,str(int(time.time())),str(viewer),key,who,text,str(page or ''),'']
         atomic(home[1]/('webcmd-%s.txt'%name),'\n'.join(lines).encode(),mode=0o600,sync=False)
         self.waiting[name]=(home[1],time.monotonic()+self.WAIT,ctx)
 

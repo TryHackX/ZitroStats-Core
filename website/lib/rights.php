@@ -1,6 +1,7 @@
 <?php
 // What the moderators may do beside what every moderator does (the ratings, the reports, the log): the switches of the card
-// "Rights of the moderators" (Admin -> Community), the same for every moderator. An admin may do everything.
+// "Rights of the moderators" (Admin -> Community), the same for every moderator. An admin may do everything. The commands of the
+// game have a card of their own (lib/staff.php).
 declare(strict_types=1);
 
 // The card: [group => [its icon, [the setting (lib/community.php) => the one it needs, '' = none]]]
@@ -9,8 +10,6 @@ const MOD_RIGHTS = [
         'mod_packs_del'=>'mod_packs']],
     'maps' => ['maps', ['mod_rotation'=>'', 'mod_unrotate'=>'', 'mod_coop'=>'', 'mod_tier'=>'', 'mod_runs'=>'']],
     'people' => ['account', ['mod_block'=>'', 'mod_max_days'=>'mod_block', 'mod_chat'=>'', 'mod_lists'=>'', 'cmt_mod'=>'', 'crep_mod_messages'=>'']],
-    // the commands themselves: lib/webcmd.php WEBCMD_RIGHTS
-    'game' => ['command', ['mod_cmd_kick'=>'', 'mod_cmd_say'=>'', 'mod_cmd_map'=>'']],
 ];
 
 // the setting a right needs beside itself, '' = none
@@ -53,7 +52,7 @@ function mod_rights_card(string $action): string
         foreach ($rights as $key => $needs) {
             $of = $needs === '' ? '' : ' data-needs="' . $needs . '"';
             if (is_bool($s[$key])) {
-                $switches .= '<label class="check"' . $of . '><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . h(t('set_' . $key)) . '</span></label>';
+                $switches .= '<label class="check switch"' . $of . '><input type="checkbox" name="' . $key . '" value="1"' . ($s[$key] ? ' checked' : '') . '><span>' . h(t('set_' . $key)) . '</span></label>';
             } else {
                 [$lo, $hi] = community_ranges()[$key];
                 $switches .= '<label class="cm-inline"' . $of . '><span>' . h(t('set_' . $key)) . '</span><input type="number" name="' . $key . '" min="' . $lo . '" max="' . $hi . '" value="'

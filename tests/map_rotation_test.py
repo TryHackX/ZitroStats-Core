@@ -1834,13 +1834,25 @@ class CommandsTests(unittest.TestCase):
         return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
 
     def test_a_command_goes_to_its_script_and_the_answer_comes_back(self):
-        first,second=self.ask(1),self.ask(2,to='af',text='/visits 7d',admin=True,viewer=0)
+        first,second=self.ask(1),self.ask(2,to='af',text='/visits 7d',admin=True,viewer=0,page=3)
         self.lane.step()
         self.assertEqual(list((self.state/'commands').glob('*')),[])
         lines=(self.homes['zs']/('webcmd-%s.txt'%first)).read_text(encoding='utf-8').split('\n')
-        self.assertEqual(lines[:2]+lines[3:],['1','player','69','ab'*16,'Zoë','!top 2',''])
+        self.assertEqual(lines[:2]+lines[3:],['1','player','69','ab'*16,'Zoë','!top 2','',''])
         self.assertLess(abs(int(lines[2])-time.time()),5)
-        self.assertEqual((self.homes['af']/('webcmd-%s.txt'%second)).read_text(encoding='utf-8').split('\n')[1],'admin')
+        # 7.31.0: the page of the list
+        theirs=(self.homes['af']/('webcmd-%s.txt'%second)).read_text(encoding='utf-8').split('\n')
+        self.assertEqual([theirs[1]]+theirs[6:],['admin','/visits 7d','3',''])
+        # 7.32.0: a moderator's command says so to ZitroStats, which keeps the limits of a moderator; AntiFake has none
+        for n,(script,more,kind) in enumerate((('zs',dict(admin=True,mod=True),'moderator'),('af',dict(admin=True,mod=True),'admin'),
+                                               ('zs',dict(admin=True,mod='yes'),'admin'),('zs',dict(admin=False,mod=True),'player')),11):
+            name=self.ask(n,to=script,text='/kick x',**more)
+            self.lane.step()
+            path=self.homes[script]/('webcmd-%s.txt'%name)
+            self.assertEqual(path.read_text(encoding='utf-8').split('\n')[1],kind,(script,more))
+            path.unlink()
+            self.write(self.homes[script]/('webcmd-%s.ans'%name),dict(v=1,state='ok',lines=[]))
+            self.lane.step()
         # the game takes the request away and writes the answer; the note of the website goes back with it
         for script,name in (('zs',first),('af',second)):
             (self.homes[script]/('webcmd-%s.txt'%name)).unlink()

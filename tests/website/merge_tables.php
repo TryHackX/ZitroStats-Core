@@ -18,6 +18,7 @@ const STAYS = [
     'zs_web_run_plays' => 'views of a run, counted by a hash of the visitor',
     'zs_web_run_reports' => 'the sender is a hash that nothing else uses',
     'zs_web_run_totals' => 'numbers of a run',
+    'zs_web_staff' => 'the rights belong to a SteamID, whatever account it opens',
     'zs_web_tier_reviews' => 'what an admin decided about the difficulty of a map',
 ];
 

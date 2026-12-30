@@ -28,8 +28,7 @@ function page_maptools(): void
         return;
     }
     $parts = [
-        community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'pv'),
-        list_add_button($sid, $name, 'map-tools-list'),
+        map_acts(community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'pv'), list_add_button($sid, $name, 'map-tools-list')),
         '<div class="map-tools-rating">' . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'pv') . '</div>',
         map_download_link($sid, $name),
         map_change_button($sid, $name),

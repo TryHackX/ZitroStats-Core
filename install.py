@@ -44,7 +44,7 @@ WEB_RIGHTS = {
     'zs_web_account_reports':'SELECT,UPDATE', 'zs_account_places':'SELECT',
     'zs_web_members':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_favorites':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_ratings':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_member_events':'SELECT,INSERT,DELETE',
-    'zs_web_moderation_log':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_moderation_log':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_staff':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_requests':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_request_votes':'SELECT,INSERT,DELETE',
     'zs_web_notifications':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_privacy':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_uploads':'SELECT,INSERT,UPDATE,DELETE',
@@ -75,9 +75,16 @@ AF_PANEL_RIGHTS = {'afx_*': 'SELECT', 'afa_*': 'SELECT', 'af_web_servers': 'SELE
                    'af_web_requests': 'SELECT,INSERT', 'afx_audit': 'SELECT,INSERT', 'afx_jobs': 'SELECT,INSERT'}
 AF_WORKER_RIGHTS = {'afx_*': 'SELECT,INSERT,UPDATE,DELETE', 'afa_*': 'SELECT,INSERT,UPDATE,DELETE',
                     'afx_audit': 'SELECT,INSERT,DELETE'}
-# the worker in the website's database: the public set, and the columns of zs_players the links to profiles need
+# the worker in the website's database: the public set, the columns of zs_players the links to profiles need, and which
+# profile without Steam belongs to which computer (hashes in the tables of the accounts the games share, Engine =
+# mysql-primary). The website's public account reads none of these three
 AF_PLAYER_COLUMNS = ('server_id', 'profile_id', 'name', 'site_steam', 'steam_id')
-AF_WORKER_SITE_RIGHTS = {'zs_afpub_*': 'SELECT,INSERT,UPDATE,DELETE', 'zs_players': f"SELECT ({','.join(AF_PLAYER_COLUMNS)})"}
+AF_ACCOUNT_RIGHTS = {'zs_account_members': 'SELECT (server_id,profile_id,born,account_id)',
+                     'zs_account_aliases': 'SELECT (alias_key,account_id)', 'zs_account_computers': 'SELECT (computer,account_id)'}
+AF_WORKER_SITE_RIGHTS = {'zs_afpub_*': 'SELECT,INSERT,UPDATE,DELETE', 'zs_players': f"SELECT ({','.join(AF_PLAYER_COLUMNS)})",
+                         **AF_ACCOUNT_RIGHTS}
+# the tables a game makes at its start, so a database may lack them: rights on them only where they are
+AF_LATER_TABLES = (*AF_WEB_TABLES, *AF_ACCOUNT_RIGHTS)
 AF_READER_RIGHTS = {table: 'SELECT' for table in (*AF_SOURCE_TABLES, 'af_web_servers')}
 # the time limit of one query in the definition of the account, in seconds (the reader's limits of locks and idle
 # transactions are set by the worker on its connection: an account cannot hold them)
@@ -87,17 +94,100 @@ AF_WORKER_ON_WINDOWS = ('On Windows let the Task Scheduler start "php tools/anti
                         '(tools/zitrostats-antifake.service).')
 
 
-def secret(prompt):
-    value = getpass.getpass(prompt)
-    if not value or any(ord(c) < 32 for c in value):
-        raise ValueError('Enter a non-empty password without control characters.')
+# what a file of --answers may hold: everything the commands ask for, so that a script runs them with nobody at the console
+ANSWERS = ('database_admin_password', 'game_database_password', 'website_database_password', 'panel_admin', 'panel_password',
+           'antifake_panel_password', 'antifake_worker_password', 'antifake_reader_password')
+answers = None
+# what the panel saves in the private data folder, as install.py web --panel-settings takes it over from another website. The rest
+# there belongs to the database (the key of the votes, what was merged) or is made again
+PANEL_SETTINGS = ('theme.txt', 'icon-pack.json', 'icon-*.woff2', 'menu.json', 'times.json', 'community.json', 'webchat.json', 'antifake.json',
+                  'mail.json', 'login-policy.json', 'captcha.json', 'reports.txt', 'reviews.json', 'allmaps.json', 'map-uploads-*.json',
+                  'map-downloads-*.json', 'music-limits.json', 'music.json', 'music/*', 'sounds.json', 'sounds/*')
+
+
+def read_answers(source):
+    """The JSON object of --answers, one file for all the commands; '-' is standard input."""
+    path = Path(source)
+    if source != '-' and os.name == 'posix' and path.stat().st_mode & 0o077:
+        raise ValueError(f'Others may read the passwords in {path}. Run chmod 600 on it first.')
+    try:
+        found = json.loads(sys.stdin.read() if source == '-' else path.read_text(encoding='utf-8'))
+    except ValueError:
+        found = None
+    # no word of what stands there: it may be a password
+    if not isinstance(found, dict) or not all(isinstance(value, str) for value in found.values()):
+        raise ValueError('--answers needs a JSON object in UTF-8: {"name": "text", ...}.')
+    unknown = sorted(set(found) - set(ANSWERS))
+    if unknown:
+        raise ValueError(f'--answers: nothing asks for {", ".join(unknown)}. It may hold: {", ".join(ANSWERS)}.')
+    return found
+
+
+def answer(name, ask, default=None):
+    """What --answers says about it; without that option the person at the console says it."""
+    if answers is None:
+        return ask()
+    value = answers.get(name, default)
+    if value is None:
+        raise ValueError(f'--answers says nothing about {name}.')
     return value
 
 
+def secret(name, prompt):
+    value = answer(name, lambda: getpass.getpass(prompt))
+    if not value or any(ord(c) < 32 for c in value):
+        raise ValueError(('Enter' if answers is None else f'Give {name}') + ' a non-empty password without control characters.')
+    return value
+
+
+def administrator_password():
+    return answer('database_admin_password',
+                  lambda: getpass.getpass('Database administrator password (Enter for socket/passwordless login): '), '')
+
+
 def write_private(path, data):
-    with path.open('x', encoding='utf-8', newline='\n') as f:
+    # a settings.ini may hold letters of another code page (--settings): they stay as they are
+    with path.open('x', encoding='utf-8', errors='surrogateescape', newline='\n') as f:
         os.chmod(path, 0o640)
         f.write(data)
+
+
+def ini_with(text, values):
+    """The text of a settings.ini with the values [(section, key, value, always)]. A key the text has gets the new value
+    only with 'always'; one it does not have goes to the end of its section. Of two lines with one key the last counts, as
+    in the game."""
+    lines = text.splitlines()
+    for section, key, value, always in values:
+        new, inside, line_of_key, end = f'{key} = {value}', False, None, None
+        for i, line in enumerate(map(str.strip, lines)):
+            if line.startswith('['):
+                inside = line[1:].split(']')[0].strip().casefold() == section.casefold()
+                end = i + 1 if inside else end
+            elif inside and line and line[0] not in ';#':
+                end = i + 1
+                if line.split('=')[0].strip().casefold() == key.casefold():
+                    line_of_key = i
+        if end is None:
+            lines += [*([''] if lines else []), f'[{section}]', new]
+        elif line_of_key is None:
+            lines.insert(end, new)
+        elif always:
+            lines[line_of_key] = new
+    return '\n'.join(lines) + '\n'
+
+
+def ini_values(words, own):
+    """--set Section.Key=Value, as often as needed. own: the keys that have options of their own."""
+    out = []
+    for word in words:
+        match = re.fullmatch(r'(\w+)\.(\w+)=([^\r\n\0]*)', word)
+        if not match:
+            raise ValueError(f'--set wants Section.Key=Value, not {word.split("=")[0]}.')
+        section, key, value = match[1], match[2], match[3].strip()
+        if (section.casefold(), key.casefold()) in own:
+            raise ValueError(f'[{section}] {key} has an option of its own; --set cannot change it.')
+        out.append((section, key, value, True))
+    return out
 
 
 def install_into(target, populate):
@@ -152,28 +242,38 @@ def game(args):
     args.install_path = root / 'scripts' / 'ZitroStats-Core'
     if args.install_path.exists():
         raise ValueError(f'ZitroStats is there already: {args.install_path}. Use install.py upgrade-game to update it.')
-    settings = ['[MySQL]', f'ServerID = {args.server_id}', f'Engine = {engine}']
+    # --settings: the settings.ini of another server, or some lines of one. What this command names stands above it (True below), the rest
+    # of the installer's values only where that file is silent
+    text = args.settings.read_text(encoding='utf-8-sig', errors='surrogateescape') if args.settings else ''
+    if args.settings and not re.search(r'^\s*\[\w+\]', text, re.M):
+        raise ValueError(f'{args.settings} has no [section] of a settings.ini in it.')
+    more = ini_values(args.set, {('mysql', key) for key in ('serverid', 'engine', 'host', 'port', 'database', 'user', 'password')} |
+                      {('climb', 'enabled')})
+    settings = [('MySQL', 'ServerID', args.server_id, True), ('MySQL', 'Engine', engine, True)]
     if sql:
-        password = secret('Game database password: ')
+        password = secret('game_database_password', 'Game database password: ')
         for key, value in [('Host', args.host), ('Port', args.port), ('Database', args.database),
                            ('User', args.user), ('Password', password)]:
             value = str(value)
             if value != value.strip() or re.search(r'[\r\n\x00]', value):
                 raise ValueError('INI fields must be a single line without surrounding whitespace.')
-            settings.append(f'{key} = {value}')
-        settings += ['WebsiteTables = 1', 'FullJson = 1']
-    settings += ['', '[Climb]', f'Enabled = {int(climb)}', 'Team = 0', f'MySQLTables = {int(climb and sql)}',
-                 f'ReplaysToMySQL = {int(climb and sql)}', f'WebLiveMotion = {int(climb and args.live)}']
-    if args.mode == 'mixed':
-        settings.append('CountCombatStats = 1')
+            settings.append(('MySQL', key, value, True))
+        settings += [('MySQL', 'WebsiteTables', 1, False), ('MySQL', 'FullJson', 1, False)]
+    settings += [('Climb', 'Enabled', int(climb), True), ('Climb', 'Team', 0, False),
+                 # without a database none of them, whatever the file says
+                 ('Climb', 'MySQLTables', int(climb and sql), not sql), ('Climb', 'ReplaysToMySQL', int(climb and sql), not sql),
+                 ('Climb', 'WebLiveMotion', int(climb and args.live), args.live or not sql)]
+    if args.mode == 'mixed' or climb and args.settings:
+        settings.append(('Climb', 'CountCombatStats', int(args.mode == 'mixed'), True))
     if climb:
-        settings.extend(['BoostGrenadeKits = 1', '', '[HUD]', 'DefaultOn = 1'])
+        settings += [('Climb', 'BoostGrenadeKits', 1, False), ('HUD', 'DefaultOn', 1, False)]
     else:
         # as in the template; in a mode without teams it does nothing
-        settings += ['', '[Balance]', 'Enabled = 1']
+        settings.append(('Balance', 'Enabled', 1, False))
     if sql:
         # the website sends the e-mails of the game (website/tools/mail-worker.php; Admin -> Mail)
-        settings += ['', '[Mail]', 'Enabled = 1', 'Method = website']
+        settings += [('Mail', 'Enabled', 1, False), ('Mail', 'Method', 'website', False)]
+    text = ini_with(text, settings + more)
     # this installation's mark; --db-setup reserves the ServerID for it (zs_server_ids)
     args.install_id = uuid.uuid4().hex
     made = [] if args.install_path.parent.exists() else [args.install_path.parent]
@@ -181,7 +281,7 @@ def game(args):
     def populate(stage):
         for name in (*GAME_FILES, SETTINGS_TEMPLATE):
             shutil.copyfile(ROOT / name, stage / name)
-        write_private(stage / 'settings.ini', '\n'.join(settings) + '\n')
+        write_private(stage / 'settings.ini', text)
         # before the database: when this fails, nothing is left there
         owner.append(hand_over(stage, root, made))
         if args.db_setup:
@@ -194,8 +294,9 @@ def game(args):
     if sql:
         print('E-mails ([Mail] Method = website): the website sends them. Run its mail worker (install.py web --mail-worker, '
               'or tools/mail-worker.php) and set the sender in Admin -> Mail; without a website set [Mail] Enabled = 0.')
-    print(f'{SETTINGS_TEMPLATE} beside settings.ini explains every setting. Add ConfirmPassword under [Admin] to '
-          'settings.ini: resets, restores and merges are refused without it.')
+    print(f'{SETTINGS_TEMPLATE} beside settings.ini explains every setting.' +
+          ('' if re.search(r'^\s*ConfirmPassword\s*=\s*\S', text, re.I | re.M) else ' Add ConfirmPassword under [Admin] to '
+           'settings.ini: resets, restores and merges are refused without it.'))
     print('Enable [NETWORK] Scripting=1 and [ScriptCore3] AllowDlls=1 in server.ini. Restart Soldat.')
 
 
@@ -475,7 +576,7 @@ def prepare_database(args, role, app_password):
     if role == 'web' and args.db_setup == 'create':
         raise ValueError('First prepare and start the game writer, then install the web role with --db-setup existing.')
     pymysql, CLIENT, SetupConnection, connection = setup_driver(args)
-    admin_password = getpass.getpass('Database administrator password (Enter for socket/passwordless login): ')
+    admin_password = administrator_password()
     step = 'connecting as database administrator'
     try:
         # Multi-statements are used solely for the release's bundled SQL migrations.
@@ -546,7 +647,8 @@ def prepare_database(args, role, app_password):
 
 
 def database(args):
-    password = secret('Application database password (existing or chosen new password): ')
+    password = secret('game_database_password' if args.role == 'game' else 'website_database_password',
+                      'Application database password (existing or chosen new password): ')
     prepare_database(args, args.role, password)
 
 
@@ -591,8 +693,8 @@ def validate_af_names(args):
 def antifake_grants(args):
     """The SQL of the AntiFake branch: the tables of the index and the archive (antifake.sql), the public set
     (antifake-site.sql), the rights of the three accounts table by table and the time limit of the queries of the
-    panel and the reader. Rights on af_web_* only where the table is: AntiFake 2.2.0 makes them at its first start,
-    so this runs again then."""
+    panel and the reader. Rights on af_web_* and on the accounts the games share only where the table is: the games make
+    them at their first start, so this runs again then."""
     validate_af_names(args)
     yield f'USE `{args.af_database}`;'
     yield (ROOT / 'website/tools/antifake.sql').read_text(encoding='utf-8')
@@ -602,7 +704,7 @@ def antifake_grants(args):
         user = f"'{name}'@'{args.account_host}'"
         for (database, table), right in rights.items():
             grant = f'GRANT {right} ON `{database}`.`{table}` TO {user}'
-            if table not in AF_WEB_TABLES:
+            if table not in AF_LATER_TABLES:
                 yield grant + ';'
                 continue
             grant = grant.replace("'", "''")
@@ -659,10 +761,10 @@ def antifake(args):
     if worker and os.name == 'posix':
         unit_path(worker)
     accounts = (('panel', args.panel_user), ('worker', args.worker_user), ('reader', args.reader_user))
-    passwords = {role: secret(f'Password of the AntiFake {role} account {user} (existing or chosen new password): ')
+    passwords = {role: secret(f'antifake_{role}_password', f'Password of the AntiFake {role} account {user} (existing or chosen new password): ')
                  for role, user in accounts}
     pymysql, CLIENT, SetupConnection, connection = setup_driver(args)
-    admin_password = getpass.getpass('Database administrator password (Enter for socket/passwordless login): ')
+    admin_password = administrator_password()
     step = 'connecting as database administrator'
     try:
         with SetupConnection(**connection, user=args.db_admin, password=admin_password.encode('utf-8'),
@@ -959,6 +1061,21 @@ def website_files(src):
     return [path.relative_to(src) for path in files]
 
 
+def take_panel_settings(source, state):
+    """What the panel of another website saved: the files the new private folder does not have yet."""
+    taken = 0
+    for pattern in PANEL_SETTINGS:
+        for path in sorted(source.glob(pattern)):
+            to = state / path.relative_to(source)
+            if path.is_file() and not to.exists():
+                to.parent.mkdir(mode=0o770, exist_ok=True)
+                shutil.copyfile(path, to)
+                # the password of the mail server may stand in one
+                to.chmod(0o660)
+                taken += 1
+    return taken
+
+
 def website(args):
     target, state = args.target.resolve(), args.data_dir.resolve()
     public_url = args.public_url.rstrip('/')
@@ -1015,23 +1132,25 @@ def website(args):
     assets = [p.resolve(strict=True) for p in args.assets]
     if any(not p.is_dir() for p in assets):
         raise ValueError('Asset roots must be directories.')
+    if args.panel_settings and not (args.panel_settings / 'community.json').is_file():
+        raise ValueError(f'{args.panel_settings} is no private data folder of a website: it has no community.json.')
     php = php or shutil.which(args.php)
     if not php:
         raise ValueError(f'PHP CLI was not found ({args.php}). Give its full path with --php, for example '
                          r'--php C:\wamp64\bin\php\php8.4.15\php.exe.')
-    dbpass = secret('Website database password: ')
-    admin = input('Choose the first panel admin name: ').strip()
-    password = secret('Choose a panel password (10 to 72 UTF-8 bytes): ')
+    dbpass = secret('website_database_password', 'Website database password: ')
+    admin = answer('panel_admin', lambda: input('Choose the first panel admin name: ')).strip()
+    password = secret('panel_password', 'Choose a panel password (10 to 72 UTF-8 bytes): ')
     if not admin or len(admin.encode()) > 64 or any(ord(c)<32 for c in admin):
         raise ValueError('Enter an admin name of 1 to 64 bytes.')
-    if not 10 <= len(password.encode('utf-8')) <= 72 or '\0' in password or password != secret('Confirm panel password: '):
+    if not 10 <= len(password.encode('utf-8')) <= 72 or '\0' in password or password != secret('panel_password', 'Confirm panel password: '):
         raise ValueError('Panel passwords must match and contain 10 to 72 UTF-8 bytes.')
     af_passwords = {}
     if af_panel and not af_panel.exists():
-        af_passwords['panel'] = secret(f'Password of the AntiFake panel account {args.panel_user}: ')
+        af_passwords['panel'] = secret('antifake_panel_password', f'Password of the AntiFake panel account {args.panel_user}: ')
     if af_worker and not af_worker.exists():
-        af_passwords['reader'] = secret(f'Password of the AntiFake reader account {args.reader_user}: ')
-        af_passwords['worker'] = secret(f'Password of the AntiFake worker account {args.worker_user}: ')
+        af_passwords['reader'] = secret('antifake_reader_password', f'Password of the AntiFake reader account {args.reader_user}: ')
+        af_passwords['worker'] = secret('antifake_worker_password', f'Password of the AntiFake worker account {args.worker_user}: ')
     conf = {'db': {'host':args.host, 'port':args.port, 'name':args.database, 'user':args.user, 'pass':dbpass},
             'servers':{args.server_id:args.server_name}, 'server_modes':{args.server_id:args.mode},
             'language':args.language, 'timezone':args.timezone, 'data_dir':str(state), 'public_base_url':public_url,
@@ -1061,6 +1180,8 @@ def website(args):
         antifake_files(args, af_panel, af_worker, af_passwords)
         subprocess.run([php,str(stage/'tools/setup.php')],input=json.dumps(data).encode(),check=True)
     install_into(target,populate)
+    if args.panel_settings:
+        print(f'{take_panel_settings(args.panel_settings, state)} files with the settings of the panel come from {args.panel_settings}.')
     print('Point the vhost at this directory. Give the PHP worker read access to config.php/admins.php and write access to the private data directory.')
     print('Apache closes the other folders only when it reads .htaccess (AllowOverride All): the address /lib/ of the website must answer 403 or 404.')
     print('Sign in at index.php?p=login. Additional servers can be registered in the Servers tab.')
@@ -1105,7 +1226,13 @@ def af_arguments(p):
     p.add_argument('--reader-user', default='zs_af_reader', help="the worker's account that only reads the games' tables")
 
 
+def answers_argument(p):
+    p.add_argument('--answers', metavar='FILE', help="for a script: take the passwords and the first panel admin from this JSON "
+                   "file ('-': standard input) and ask nothing. INSTALL.md, \"Installing from a script\"")
+
+
 def main():
+    global answers
     cli=argparse.ArgumentParser(description=__doc__)
     sub=cli.add_subparsers(dest='command',required=True)
     upgrade = sub.add_parser('upgrade-game', help='upgrade program files on a stopped, backed-up game server, preserving its settings and data')
@@ -1129,6 +1256,7 @@ def main():
         transport = p.add_mutually_exclusive_group()
         transport.add_argument('--db-socket', type=Path, help='local MariaDB Unix socket for installer authentication')
         transport.add_argument('--db-ca', type=Path, help='CA bundle for a verified TLS connection')
+        answers_argument(p)
         if name=='database':
             p.add_argument('--role', choices=('game','web'), required=True)
             continue
@@ -1140,9 +1268,14 @@ def main():
             storage.add_argument('--mirror',action='store_true',help='local game files with SQL tables for the website')
             storage.add_argument('--mysql-primary',action='store_true',help='authoritative SQL per server with a durable queue')
             p.add_argument('--live',action='store_true')
+            p.add_argument('--settings',type=Path,help='start with this settings.ini, whole or some lines of it (of another server, for '
+                           'example); what this command names stands above it')
+            p.add_argument('--set',action='append',default=[],metavar='SECTION.KEY=VALUE',help='one value for settings.ini; may be repeated')
         else:
             p.add_argument('--server-name',required=True)
             p.add_argument('--data-dir',type=Path,required=True)
+            p.add_argument('--panel-settings',type=Path,metavar='FOLDER',help='start with the settings of the panel of another website: '
+                           'its private data folder, or a copy of it')
             p.add_argument('--rotation-dir',type=Path,help='private exchange directory for the map rotation worker')
             p.add_argument('--assets',action='append',default=[],type=Path)
             p.add_argument('--php',default='php')
@@ -1182,6 +1315,7 @@ def main():
             transport = p.add_mutually_exclusive_group()
             transport.add_argument('--db-socket', type=Path, help='local MariaDB Unix socket for installer authentication')
             transport.add_argument('--db-ca', type=Path, help='CA bundle for a verified TLS connection')
+            answers_argument(p)
             p.add_argument('--antifake-file', type=Path,
                            help="also write the panel's connection file, when missing: outside the website, e.g. /etc/zitrostats/antifake.json")
             p.add_argument('--antifake-worker-config', type=Path,
@@ -1191,6 +1325,7 @@ def main():
         args.user = 'zitrostats' if args.role=='game' else 'zitroweb'
     if not (1<=getattr(args,'server_id',1)<=65535 and 1<=getattr(args,'port',3306)<=65535):
         cli.error('Server ID and database port must be between 1 and 65535.')
+    answers = read_answers(args.answers) if getattr(args, 'answers', None) else None
     {'game':game,'web':website,'grants':grants,'database':database,'upgrade-game':upgrade_game,'upgrade-web':upgrade_web,
      'antifake-grants':print_antifake_grants,'antifake':antifake}[args.command](args)
 

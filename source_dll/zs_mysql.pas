@@ -394,6 +394,8 @@ type
       ListsEpoch counts the /zs_reload of the engine: lists that could not be read are tried again }
     ReadLists: Boolean;
     ListsEpoch: LongInt;
+    { [Rights] FromWebsite: the people of the website's panel with commands of the admins (every 30 seconds) }
+    ReadStaff: Boolean;
     { [FightLog]: the log works (FightOn: write, clean), or the server may have fights in the database
       (FightOps: the operations on accounts reach them); KeepDays and MaxSizeMB as they are now }
     FightOn, FightOps: Boolean;
@@ -508,6 +510,12 @@ type
     FListsMs, FListsFullMs: Int64;
     FListsPrint: AnsiString;
     FListsEpoch: LongInt;
+    { [Rights]: the people of zs_web_staff, new for the engine when something of them changed; FStaffOff: as FListsOff }
+    FStaff: TStaffRows;
+    FStaffNew, FStaffOff: Boolean;
+    FStaffMs: Int64;
+    FStaffPrint: AnsiString;
+    FStaffEpoch: LongInt;
     { the messages of the website for the players online (zs_inbox): the ask of the engine waiting for the
       thread, the answers waiting for the engine; FInboxOff: the tables cannot be read (1054, 1142, 1146), not tried
       again before the next /zs_reload (FInboxEpoch) }
@@ -555,6 +563,7 @@ type
     procedure ReadRatings;
     procedure ReadLists;
     procedure PutLists(const L: TWebMapLists; State: LongInt);
+    procedure ReadStaff;
     procedure InboxPass(const Ask: TInboxAsks; Epoch: LongInt);
     procedure ReadInbox(const Ask: TInboxAsks; var L: TInboxNewsList);
     procedure PutInbox(const L: TInboxNewsList);
@@ -593,6 +602,8 @@ type
     { [MapVote] ListCommands: the map lists of the website when they were read again since the last
       call, and whether they can be read (TZSEngine.WebListsState) }
     function TakeLists(out L: TWebMapLists; out State: LongInt): Boolean;
+    { [Rights]: the people of the website's panel when they changed since the last call }
+    function TakeStaff(out Rows: TStaffRows): Boolean;
     { the messages of the website of these players, read at the thread's next turn (only on an open
       connection: the passes open it), and the answers read since the last call }
     procedure SubmitInbox(const Ask: TInboxAsks; Epoch: LongInt);
@@ -1449,6 +1460,38 @@ begin
             end
             else
               Report('reading zs_web_lists: ' + Ex.Message, True);
+            Disconnect;
+          end;
+        end;
+    end;
+    { [Rights]: who may use commands of the admins by their SteamID. A database without the table (no website, or one before
+      7.32.0) has nobody: nothing to tell }
+    if Wrote and B.ReadStaff and not FStop then
+    begin
+      if B.ListsEpoch <> FStaffEpoch then
+      begin
+        FStaffEpoch := B.ListsEpoch;
+        FStaffOff := False;
+        FStaffMs := 0;
+      end;
+      if not FStaffOff and ((FStaffMs = 0) or (MonoMs - FStaffMs >= 30 * 1000)) and Ready then
+        try
+          FStaffMs := MonoMs;
+          ReadStaff;
+        except
+          on Ex: Exception do
+          begin
+            if (Ex is EMyError) and (EMyError(Ex).Code = 1146) then
+              { looked for again in ten minutes: the website may get its table while the game runs }
+              FStaffMs := MonoMs + 10 * 60 * 1000
+            else if (Ex is EMyError) and (EMyError(Ex).Code = 1142) then
+            begin
+              FStaffOff := True;
+              Report('the moderators and admins of the website cannot be read (' + Ex.Message + '): nobody gets ' +
+                'commands by a SteamID of that list until /zs_reload', True);
+            end
+            else
+              Report('reading zs_web_staff: ' + Ex.Message, True);
             Disconnect;
           end;
         end;

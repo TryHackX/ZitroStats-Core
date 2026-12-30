@@ -172,7 +172,7 @@ function social_privacy_card(array $viewer): void
     // new messages told on the game server where the member plays (the library reads pm_game)
     if ($pmOn && has_column('zs_web_members', 'pm_game')) {
         echo '<input type="hidden" name="pg_form" value="1"><fieldset class="privacy-parts"><legend>' . h(t('soc_pg_title')) . '</legend>'
-            . '<div class="privacy-part-grid"><label class="check"><input type="checkbox" name="pm_game" value="1"' . ((int) ($m['pm_game'] ?? 1) === 1 ? ' checked' : '')
+            . '<div class="privacy-part-grid"><label class="check switch"><input type="checkbox" name="pm_game" value="1"' . ((int) ($m['pm_game'] ?? 1) === 1 ? ' checked' : '')
             . '> <span><strong>' . h(t('soc_pg_label')) . '</strong><small>' . h(t('soc_pg_help')) . '</small></span></label></div></fieldset>';
     }
     echo '<button class="primary" type="submit">' . site_icon('save') . h(t('soc_save')) . '</button></form></section>';

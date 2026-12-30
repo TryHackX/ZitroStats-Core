@@ -253,69 +253,183 @@ begin
   Result := ClimbRanking(E) and not RankingShared(E);
 end;
 
+type
+  { where a group of metrics means something: everywhere, on a climb server, on one that counts no fights, on every other;
+    in the modes with a flag to carry, with flags of teams, with captures, Hold the Flag, Pointmatch, Rambomatch; with
+    rounds, with rounds of teams, with teams, with friendly fire; mwServer: for the whole server, not for one player }
+  TMetricWhen = (mwAlways, mwClimb, mwClimbOnly, mwFights, mwCarrier, mwFlags, mwCaps, mwHtf, mwPM, mwRM, mwRounds,
+    mwTeamRounds, mwTeams, mwFriendlyFire, mwServer);
+  { the metrics a help names under one title: "name, name (what it is)". The website offers the same names while a command
+    is typed (WebWords), so the ones most people want come first }
+  TMetricGroup = record
+    Title, Names: AnsiString;
+    Color: PLongInt;          { nil = white }
+    When: TMetricWhen;
+  end;
+
+const
+  { the weapons as most players type them }
+  WEAPON_WORDS = 'socom, deagle, mp5, ak, aug, spas, ruger, m79, barrett, minimi, minigun, knife, saw, law, flamer, bow, grenade';
+
+  TOPBY_GROUPS: array[0..23] of TMetricGroup = (
+    (Title: 'Climb'; Names: 'climbpoints, climbmaps, climbrecords, climbruns (attempts), climbfinishes, climbtime';
+      Color: @CLR_HEADER; When: mwClimb),
+    (Title: 'Activity'; Names: 'spec (time as a spectator), achievements, badges'; Color: @CLR_ACTIVITY; When: mwClimbOnly),
+    (Title: 'Core & Rating'; Names: 'kills, deaths, kdr, assists, points, rating, tier, skill, selfkills, forced, ' +
+      'underfire, mmr, glicko, openskill, cover, covershot, favvictim, nemesis'; Color: @CLR_HEADER; When: mwFights),
+    (Title: 'Accuracy & Damage'; Names: 'acc, hs, hsacc, shots, hits, dmg, dmgtaken, dmgratio, dmgkills, dmgdeaths, ' +
+      'body, bodyacc, legs, legacc'; Color: @CLR_COMBAT; When: mwFights),
+    (Title: 'Healing & Kits'; Names: 'healed, regen, healkits (kits that healed), kits (every kit picked up), medkits, ' +
+      'nadekits, clusterkits, vestkits, berserkkits, predatorkits, flamerkits'; Color: @CLR_COMBAT; When: mwFights),
+    (Title: 'Distance & Timing'; Names: 'longkill, barretkill, avgdist, long100, barrettlong, ttk, bestttk, longestlife';
+      Color: @CLR_SHOOTING; When: mwFights),
+    (Title: 'Read from the server'; Names: 'collaterals, backkills, backdeaths, longesths, longestair (bullet flight), ' +
+      'accstand, acccrouch, accprone, accair (accuracy by how the shooter stood), longesthit, ' +
+      'hitdist (the hits'' distance), hitair, killair (how long the bullets of hits and kills flew)';
+      Color: @CLR_SHOOTING; When: mwFights),
+    (Title: 'Streaks & Feats'; Names: 'maxstreak, streak5, streak10, streak15, streak20, streak25, shutdowns, finishers, ' +
+      'firstblood, firstdmg, dom, revenge, posthumous'; Color: @CLR_FEATS; When: mwFights),
+    (Title: 'Movement'; Names: 'prone, camp, bink, airkills, heightkills, vestkills, spawnkills, spawndeaths, flytime';
+      Color: @CLR_MATCHES; When: mwFights),
+    (Title: 'Flag carrier'; Names: 'grabs, drops, fkills, flagtime, killswithflag, juggles'; Color: @CLR_OBJECTIVE;
+      When: mwCarrier),
+    (Title: 'Flag teamplay'; Names: 'flagassist, fdefense, escort'; Color: @CLR_OBJECTIVE; When: mwFlags),
+    (Title: 'Captures'; Names: 'caps, returns, fastcap, fastcaps'; Color: @CLR_OBJECTIVE; When: mwCaps),
+    (Title: 'Hold the Flag'; Names: 'htfpoints, htftime, htfteamtime, contested'; Color: @CLR_OBJECTIVE; When: mwHtf),
+    (Title: 'Pointmatch'; Names: 'pmscore'; Color: @CLR_OBJECTIVE; When: mwPM),
+    (Title: 'Rambomatch'; Names: 'rambo, bowkills, bowtime'; Color: @CLR_OBJECTIVE; When: mwRM),
+    (Title: 'Matches'; Names: 'wins, losses, draws, winrate'; Color: @CLR_SUBHEADER; When: mwFights),
+    (Title: 'Rounds'; Names: 'rwins, rlost, roundwr, roundratio, advrounds, advwins, roundfirstblood, laststand';
+      Color: @CLR_SUBHEADER; When: mwRounds),
+    (Title: 'Rounds of teams'; Names: 'clutches'; Color: @CLR_SUBHEADER; When: mwTeamRounds),
+    (Title: 'Teamplay'; Names: 'savior, avenger, comebacks, leaverlosses, balmoves, volunteered (the team balance)';
+      Color: @CLR_SUBHEADER; When: mwTeams),
+    (Title: 'Activity'; Names: 'time, timealive, lifespan, timedead, spec, days, protect, pace, traveled, seasonpoints, ' +
+      'achievements, badges'; Color: @CLR_ACTIVITY; When: mwFights),
+    (Title: 'Multi-Kills'; Names: 'double, triple, multi, multix2, serial, insane, multi57, gimme, masta, stopit, mercy, ' +
+      'cheater, explomulti'; Color: @CLR_TOP2; When: mwFights),
+    (Title: 'Weapons'; Names: WEAPON_WORDS + ' (kills with it; add time, acc, hs or dmg: aktime, spasacc, lawdmg)';
+      Color: @CLR_TOP1; When: mwFights),
+    (Title: 'Special'; Names: 'stabs, throws, knifehits, knifeacc, knifestreak, sawhits, sawtime, nades, nadehits, ' +
+      'nadeacc, nadekills, cluster, clusterhits, m79shots, m79hits, m79acc, lawshots, lawhits, lawacc, flamershots, ' +
+      'flamerhits, flameracc, statgun (stationary gun hits), fists (punch hits)'; Color: @CLR_TEAMPLAY; When: mwFights),
+    (Title: 'Friendly fire'; Names: 'tk, tked, friendlyhits, friendlyhitsby, tkdmg, tkdmgrec'; Color: @CLR_TEAMPLAY;
+      When: mwFriendlyFire));
+
+{ AllModes: also what only another mode has (help all) }
+function MetricsHere(E: TZSEngine; When: TMetricWhen; AllModes: Boolean): Boolean;
+begin
+  if ClimbsOnly(E) then
+    Exit(When in [mwAlways, mwClimb, mwClimbOnly, mwServer]);
+  case When of
+    mwClimb: Result := E.ClimbOn;
+    mwClimbOnly: Result := False;
+    mwCarrier: Result := AllModes or ObjectiveMode(E) or (E.Match.GameStyle = GS_PM);
+    mwFlags: Result := AllModes or ObjectiveMode(E);
+    mwCaps: Result := AllModes or CaptureStyle(E.Match.GameStyle);
+    mwHtf: Result := AllModes or (E.Match.GameStyle = GS_HTF);
+    mwPM: Result := AllModes or (E.Match.GameStyle = GS_PM);
+    mwRM: Result := AllModes or (E.Match.GameStyle = GS_RM);
+    mwRounds: Result := AllModes or E.Match.Survival;
+    mwTeamRounds: Result := AllModes or (E.TeamGame and E.Match.Survival);
+    mwTeams: Result := AllModes or E.TeamGame;
+    mwFriendlyFire: Result := AllModes or (E.TeamGame and E.Match.FriendlyFire);
+    else Result := True;
+  end;
+end;
+
+{ "a, b (one, two), c" in its items: a comma between brackets belongs to the item }
+function MetricItems(const Names: AnsiString): TStringArray;
+var
+  k, Depth, From: LongInt;
+begin
+  Result := nil;
+  Depth := 0;
+  From := 1;
+  for k := 1 to Length(Names) + 1 do
+    if (k > Length(Names)) or ((Names[k] = ',') and (Depth = 0)) then
+    begin
+      PushNeed(Result, Trim(Copy(Names, From, k - From)));
+      From := k + 1;
+    end
+    else if Names[k] = '(' then
+      Inc(Depth)
+    else if Names[k] = ')' then
+      Dec(Depth);
+end;
+
+{ the groups that mean something here: "[Title] name, name (what it is), ..." with its next lines two spaces in, or
+  (Apart) the title on a line of its own. Server: also what only the whole server has }
+procedure MetricGroups(E: TZSEngine; Slot: LongInt; const Groups: array of TMetricGroup; AllModes, Server, Apart: Boolean);
+var
+  g, k, Color: LongInt;
+  Items: TStringArray;
+  Line: AnsiString;
+begin
+  for g := 0 to High(Groups) do
+  begin
+    if not MetricsHere(E, Groups[g].When, AllModes) or ((Groups[g].When = mwServer) and not Server) then
+      Continue;
+    Color := WHITE;
+    if Groups[g].Color <> nil then
+      Color := Groups[g].Color^;
+    Line := '[' + Groups[g].Title + '] ';
+    if Apart then
+    begin
+      Out(E, Slot, TrimRight(Line), CLR_HEADER);
+      Line := '  ';
+    end;
+    Items := MetricItems(Groups[g].Names);
+    for k := 0 to High(Items) do
+    begin
+      if (Trim(Line) <> '') and (Length(Line) + Length(Items[k]) + Ord(k < High(Items)) > LINE_W) then
+      begin
+        Out(E, Slot, TrimRight(Line), Color);
+        Line := '  ';
+      end;
+      Line := Line + Items[k] + IfText(k < High(Items), ', ');
+    end;
+    Out(E, Slot, Line, Color);
+  end;
+end;
+
+{ the names of these groups alone, each once }
+function MetricNames(E: TZSEngine; const Groups: array of TMetricGroup; Server: Boolean): TStringArray;
+var
+  g, k: LongInt;
+  Items: TStringArray;
+  Name, Seen: AnsiString;
+begin
+  Result := nil;
+  Seen := ' ';
+  for g := 0 to High(Groups) do
+    if MetricsHere(E, Groups[g].When, False) and ((Groups[g].When <> mwServer) or Server) then
+    begin
+      Items := MetricItems(Groups[g].Names);
+      for k := 0 to High(Items) do
+      begin
+        Name := SplitWords(Items[k])[0];
+        if Pos(' ' + Name + ' ', Seen) > 0 then
+          Continue;
+        Seen := Seen + Name + ' ';
+        PushNeed(Result, Name);
+      end;
+    end;
+end;
+
 procedure TopByHelp(E: TZSEngine; Slot: LongInt; AllModes: Boolean = False);
 begin
   Header(E, Slot, 'ZitroStats Custom Leaderboards - !topby Help', LINE_W);
   Out(E, Slot, 'Usage: !topby <metric1;metric2;...> [page]  (up to 5, separated by , ; or space)', CLR_HINT);
   Out(E, Slot, 'Sorted by the first metric, ties broken by the next ones.', CLR_SUBHEADER);
   Rule(E, Slot, LINE_W);
-  { the metrics of Climb, on a climb server (elsewhere they are all 0) }
-  if E.ClimbOn then
-    Out(E, Slot, '[Climb] climbpoints, climbmaps, climbrecords, climbruns (attempts), climbfinishes, climbtime', CLR_HEADER);
+  MetricGroups(E, Slot, TOPBY_GROUPS, AllModes, True, False);
+  Footer(E, Slot, LINE_W);
   if ClimbsOnly(E) then
   begin
-    Out(E, Slot, '[Activity] spec (time as a spectator), achievements, badges', CLR_ACTIVITY);
-    Footer(E, Slot, LINE_W);
     Out(E, Slot, 'Example: !topby climbmaps;climbrecords  or  !topby achievements 2', CLR_HINT);
     Exit;
   end;
-  Out(E, Slot, '[Core & Rating] points, rating, tier, skill, kills, deaths, kdr, assists, selfkills, forced,', CLR_HEADER);
-  Out(E, Slot, '  underfire, mmr, glicko, openskill, cover, covershot, favvictim, nemesis', CLR_HEADER);
-  Out(E, Slot, '[Accuracy & Damage] shots, hits, acc, hs, hsacc, body, bodyacc, legs, legacc, dmg, dmgtaken,', CLR_COMBAT);
-  Out(E, Slot, '  dmgratio, dmgkills, dmgdeaths', CLR_COMBAT);
-  Out(E, Slot, '[Healing & Kits] healed, regen, healkits (kits that healed), kits (every kit picked up), medkits,',
-    CLR_COMBAT);
-  Out(E, Slot, '  nadekits, clusterkits, vestkits, berserkkits, predatorkits, flamerkits', CLR_COMBAT);
-  Out(E, Slot, '[Distance & Timing] longkill, barretkill, avgdist, long100, barrettlong, ttk, bestttk, longestlife', CLR_SHOOTING);
-  Out(E, Slot, '[Read from the server] collaterals, backkills, backdeaths, longesths, longestair (bullet flight),',
-    CLR_SHOOTING);
-  Out(E, Slot, '  accstand, acccrouch, accprone, accair (accuracy by how the shooter stood), longesthit,',
-    CLR_SHOOTING);
-  Out(E, Slot, '  hitdist (the hits'' distance), hitair, killair (how long the bullets of hits and kills flew)',
-    CLR_SHOOTING);
-  Out(E, Slot, '[Streaks & Feats] maxstreak, streak5, streak10, streak15, streak20, streak25, shutdowns,', CLR_FEATS);
-  Out(E, Slot, '  finishers, firstblood, firstdmg, dom, revenge, posthumous',
-    CLR_FEATS);
-  Out(E, Slot, '[Movement] prone, camp, bink, airkills, heightkills, vestkills, spawnkills, spawndeaths, flytime', CLR_MATCHES);
-  if AllModes or ObjectiveMode(E) or (E.Match.GameStyle = GS_PM) then
-    Out(E, Slot, '[Flag carrier] grabs, drops, fkills, flagtime, killswithflag, juggles', CLR_OBJECTIVE);
-  if AllModes or ObjectiveMode(E) then Out(E, Slot, '[Flag teamplay] flagassist, fdefense, escort', CLR_OBJECTIVE);
-  if AllModes or CaptureStyle(E.Match.GameStyle) then
-    Out(E, Slot, '[Captures] caps, returns, fastcap, fastcaps', CLR_OBJECTIVE);
-  if AllModes or (E.Match.GameStyle = GS_HTF) then
-    Out(E, Slot, '[Hold the Flag] htfpoints, htftime, htfteamtime, contested', CLR_OBJECTIVE);
-  if AllModes or (E.Match.GameStyle = GS_PM) then
-    Out(E, Slot, '[Pointmatch] pmscore', CLR_OBJECTIVE);
-  if AllModes or (E.Match.GameStyle = GS_RM) then
-    Out(E, Slot, '[Rambomatch] rambo, bowkills, bowtime', CLR_OBJECTIVE);
-  Out(E, Slot, '[Matches] wins, losses, draws, winrate', CLR_SUBHEADER);
-  if AllModes or E.Match.Survival then
-    Out(E, Slot, '[Rounds] rwins, rlost, roundwr, roundratio, advrounds, advwins, roundfirstblood, laststand', CLR_SUBHEADER);
-  if AllModes or (E.TeamGame and E.Match.Survival) then Out(E, Slot, '  clutches', CLR_SUBHEADER);
-  if AllModes or E.TeamGame then
-    Out(E, Slot, '[Teamplay] savior, avenger, comebacks, leaverlosses, balmoves, volunteered (the team balance)', CLR_SUBHEADER);
-  Out(E, Slot, '[Activity] time, timealive, lifespan, timedead, spec, days, protect, pace, traveled, seasonpoints,', CLR_ACTIVITY);
-  Out(E, Slot, '  achievements, badges', CLR_ACTIVITY);
-  Out(E, Slot, '[Multi-Kills] double, triple, multi, multix2, serial, insane, multi57, gimme, masta, stopit,', CLR_TOP2);
-  Out(E, Slot, '  mercy, cheater, explomulti', CLR_TOP2);
-  Out(E, Slot, '[Weapons] socom deagle mp5 ak aug spas ruger m79 barrett minimi minigun knife saw law flamer bow', CLR_TOP1);
-  Out(E, Slot, '  grenade = kills; add time/acc/hs/dmg: aktime, spasacc, barretths, lawdmg', CLR_TOP1);
-  Out(E, Slot, '[Special] stabs, throws, knifehits, knifeacc, knifestreak, sawhits, sawtime, nades, nadehits,', CLR_TEAMPLAY);
-  Out(E, Slot, '  nadeacc, nadekills, cluster, clusterhits, m79shots, m79hits, m79acc, lawshots, lawhits, lawacc,', CLR_TEAMPLAY);
-  Out(E, Slot, '  flamershots, flamerhits, flameracc, statgun = stationary gun hits, fists = punch hits', CLR_TEAMPLAY);
-  if AllModes or (E.TeamGame and E.Match.FriendlyFire) then
-    Out(E, Slot, '[Friendly fire] tk, tked, friendlyhits, friendlyhitsby, tkdmg, tkdmgrec', CLR_TEAMPLAY);
-  Footer(E, Slot, LINE_W);
   Out(E, Slot, 'Example: !topby rating;kdr  or  !topby dmg,kills,acc 2', CLR_HINT);
   if not AllModes then Out(E, Slot, 'Metrics for every game mode: !topby help all', CLR_HINT);
   if E.Cfg.MinSamplePercent > 0 then

@@ -338,7 +338,7 @@ function mail_privacy_card(array $viewer): string
         $html .= '<label class="check"><input type="checkbox" name="cats[]" value="' . h($cat) . '"' . (in_array($cat, $p['cats'], true) ? ' checked' : '') . '> '
             . '<span><strong>' . h(t('mail_cat_' . $cat)) . '</strong><small>' . h(t('mail_cat_' . $cat . '_help')) . '</small></span></label>';
     }
-    $html .= '</div></fieldset><label class="check"><input type="checkbox" name="paused" value="1"' . ($p['paused'] ? ' checked' : '') . '> '
+    $html .= '</div></fieldset><label class="check switch"><input type="checkbox" name="paused" value="1"' . ($p['paused'] ? ' checked' : '') . '> '
         . h(t('mail_pref_paused')) . '</label>'
         . '<p class="dim small">' . h(t('mail_pref_limits', $s['member_day'], $s['gap_minutes'])) . '</p>'
         . '<p class="dim small">' . h(t('mail_pref_security')) . '</p>'
@@ -472,7 +472,7 @@ function mail_admin_settings(array $s, array $target, ?array $typed): void
     $opt = static fn(string $v, string $cur, string $label): string => '<option value="' . h($v) . '"' . ($v === $cur ? ' selected' : '') . '>' . h($label) . '</option>';
     echo '<section class="card settings-card" id="mail-settings"><h2>' . site_icon('settings') . ' ' . h(t('mail_adm_settings')) . '</h2>'
         . '<form method="post" class="form settings-form" action="' . h(url($target)) . '"' . ($typed !== null ? ' data-unsaved' : '') . '>' . csrf_field() . '<input type="hidden" name="action" value="save">'
-        . '<label class="check"><input type="checkbox" name="enabled" value="1"' . ($s['enabled'] ? ' checked' : '') . '> ' . h(t('mail_adm_enabled')) . '</label>'
+        . '<label class="check switch"><input type="checkbox" name="enabled" value="1"' . ($s['enabled'] ? ' checked' : '') . '> ' . h(t('mail_adm_enabled')) . '</label>'
         . '<div class="limit-grid roomy">'
         . '<label>' . h(t('mail_adm_from')) . '<input type="email" name="from_address" maxlength="190" value="' . h($s['from_address']) . '" placeholder="' . h($fromDefault) . '"><small>' . h(t('mail_adm_from_help', $fromDefault)) . '</small></label>'
         . '<label>' . h(t('mail_adm_from_name')) . '<input name="from_name" maxlength="60" value="' . h($s['from_name']) . '" placeholder="' . h((string) cfg('title', 'ZitroStats')) . '"></label>'

@@ -29,7 +29,7 @@ function player_current(): ?array
 {
     if (!isset(PEOPLE[$GLOBALS['role']])) return null;
     [$id, $name] = PEOPLE[$GLOBALS['role']];
-    return ['key' => 'steam:' . $id, 'profiles' => array_map(static fn(int $sid): array => ['server_id' => $sid, 'profile_id' => $id * 10, 'name' => $name], [1, 2, 3])];
+    return ['key' => 'steam:' . ($GLOBALS['as_steam'] ?? $id), 'profiles' => array_map(static fn(int $sid): array => ['server_id' => $sid, 'profile_id' => $id * 10, 'name' => $name], [1, 2, 3])];
 }
 function csrf_field(): string { return '<csrf>'; }
 function site_icon(string $key): string { return ''; }

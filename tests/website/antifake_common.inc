@@ -255,7 +255,7 @@ final class AftEnv
             foreach (aft_ddl(AFT_ROOT . '/website/tools/' . $f) as $s) $this->dst->exec($s);
         }
         $this->dst->exec('CREATE TABLE zs_players (server_id INTEGER NOT NULL, profile_id INTEGER NOT NULL, name TEXT NOT NULL DEFAULT \'\',
-            site_steam TEXT NULL, steam_id TEXT NULL, PRIMARY KEY (server_id, profile_id))');
+            site_steam TEXT NULL, steam_id TEXT NULL, last_seen TEXT NULL, PRIMARY KEY (server_id, profile_id))');
         $this->t = (int) af_unix($now);
         $this->w = new AfWork($this->src, $this->dst, $cfg + ['codepage' => 1250, 'archive_visit_days' => 365, 'archive_day_days' => 400,
             'servers' => [1 => 1]]);

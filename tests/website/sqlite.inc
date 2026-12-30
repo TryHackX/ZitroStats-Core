@@ -16,7 +16,7 @@ function sqlite_column(string $name, string $type): string
 {
     $kind = preg_match('/^(TINY|SMALL|MEDIUM|BIG)?INT/', $type) ? 'INTEGER' : (preg_match('/BINARY|BLOB/', $type) ? 'BLOB' : 'TEXT COLLATE NOCASE');
     if (str_contains($type, 'AUTO_INCREMENT')) return $name . ' INTEGER PRIMARY KEY AUTOINCREMENT';
-    return $name . ' ' . $kind . (preg_match("/DEFAULT ('[^']*'|-?\d+)/", $type, $m) ? ' DEFAULT ' . $m[1] : '');
+    return $name . ' ' . $kind . (str_contains($type, 'PRIMARY KEY') ? ' PRIMARY KEY' : '') . (preg_match("/DEFAULT ('[^']*'|-?\d+)/", $type, $m) ? ' DEFAULT ' . $m[1] : '');
 }
 
 // the tables one file of website/tools makes, as it leaves them; a column it adds to a table of another file only when the test made that table

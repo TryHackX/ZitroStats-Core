@@ -349,14 +349,26 @@ begin
   Result := True;
 end;
 
+{ the metrics of the list A asks for as its help names them; captures only where they are played for }
+function PeriodItems(E: TZSEngine; const A: TPeriodAsk): TStringArray;
+var
+  M: TPeriodMetric;
+begin
+  Result := nil;
+  for M := Low(TPeriodMetric) to High(TPeriodMetric) do
+    if (M in PeriodAllowed(A)) and ((M <> pmCaps) or CaptureStyle(E.Match.GameStyle)) then
+      if A.Climb then
+        PushNeed(Result, PERIOD_METRICS[M].ClimbHelp)
+      else
+        PushNeed(Result, PERIOD_METRICS[M].Help);
+end;
+
 { the short help of the list A asks for: its metrics - those of a past season when A names one - and an example }
 procedure TopPeriodHelp(E: TZSEngine; Slot: LongInt; const A: TPeriodAsk);
 const
   { the least of the two metrics of a list of fights that are a ratio or a rate }
   LEAST = 'kdr of fewer than %d kills+deaths and pace of less than %s are "-" and come last.';
 var
-  Items: TStringArray;
-  M: TPeriodMetric;
   Cmd, Season, Example, Older: AnsiString;
 begin
   Cmd := '!top' + A.Which + 'by';
@@ -370,18 +382,7 @@ begin
   Out(E, Slot, Format('Usage: %s%s <metric1;metric2;...> [page]  (up to 5, separated by , ; or space)', [Cmd, Season]),
     CLR_HINT);
   Out(E, Slot, 'Sorted by the first metric, ties by the next ones, then by the points.', CLR_SUBHEADER);
-  Items := nil;
-  for M := Low(TPeriodMetric) to High(TPeriodMetric) do
-    { captures only where they are played for }
-    if (M in PeriodAllowed(A)) and ((M <> pmCaps) or CaptureStyle(E.Match.GameStyle)) then
-    begin
-      SetLength(Items, Length(Items) + 1);
-      if A.Climb then
-        Items[High(Items)] := PERIOD_METRICS[M].ClimbHelp
-      else
-        Items[High(Items)] := PERIOD_METRICS[M].Help;
-    end;
-  WrapList(E, Slot, 'Metrics: ', Items, WHITE);
+  WrapList(E, Slot, 'Metrics: ', PeriodItems(E, A), WHITE);
   if not A.Climb and (E.Cfg.MinSamplePercent > 0) then
     Out(E, Slot, Format(LEAST, [Ceil(SampleNeed(E, SAMPLE_EVENTS)),
       FormatDurationShort(Ceil(SampleNeed(E, SAMPLE_PERIOD_SECONDS)))]), CLR_HINT);

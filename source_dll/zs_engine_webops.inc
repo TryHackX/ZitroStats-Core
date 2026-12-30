@@ -737,6 +737,7 @@ begin
   else
     FSettingsLoadedHash := '';
   FSettingsStamp := '';
+  StaffSettings;
 end;
 
 function TZSEngine.SettingsJsonNow: AnsiString;

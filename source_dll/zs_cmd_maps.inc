@@ -304,6 +304,23 @@ begin
   Result := False;
 end;
 
+const
+  TOPMAPS_GROUPS: array[0..8] of TMetricGroup = (
+    (Title: 'Activity & Retention'; Names: 'time, matches, pace, avgmatch, joins, leaves, quitrate, kicks, spec, loads, ' +
+      'votes, humans (average players), aborted, draws, endplayers (last 10% of a match)'; Color: nil;
+      When: mwAlways),
+    (Title: 'Votes & Players After the Map'; Names: 'votedin, votedaway (votes won here), stayed, ' +
+      'leftafter (2 min after the map)'; Color: nil; When: mwAlways),
+    (Title: 'Combat'; Names: 'kills, selfkills'; Color: nil; When: mwAlways),
+    (Title: 'Flag carrier'; Names: 'grabs, drops, thrown'; Color: nil; When: mwCarrier),
+    (Title: 'Captures'; Names: 'caps, returns, fastcap, avgcap'; Color: nil; When: mwCaps),
+    (Title: 'Rounds of teams'; Names: 'rwins'; Color: nil; When: mwTeamRounds),
+    (Title: 'Teamplay'; Names: 'comebacks, close'; Color: nil; When: mwTeams),
+    (Title: 'Range, since 5.6 (the server bridges)'; Names: 'longesthit, hitdist (the hits'' distance), hitair, ' +
+      'killair (how long the bullets flew)'; Color: nil; When: mwAlways),
+    (Title: 'Dates, newest first'; Names: 'lastplayed (the last game with the statistics on), ' +
+      'lastloaded (the map ran at all)'; Color: nil; When: mwAlways));
+
 procedure TopMapsByHelp(E: TZSEngine; Slot: LongInt; AllModes: Boolean = False);
 const
   W = LINE_W;
@@ -312,22 +329,7 @@ begin
   Out(E, Slot, 'Usage: !topmapsby <metric> [page]  or  !topmapsby <m1>; <m2>; <m3>  (up to 5)', CLR_HINT);
   Out(E, Slot, 'Examples: !topmapsby pace  |  !topmapsby kills; matches', CLR_HINT);
   Rule(E, Slot, W);
-  Out(E, Slot, '[Activity & Retention]', CLR_HEADER);
-  Out(E, Slot, '  time, matches, pace, avgmatch, joins, leaves, quitrate, kicks, spec, loads, votes', WHITE);
-  Out(E, Slot, '  humans (average players), aborted, draws, endplayers (last 10% of a match)', WHITE);
-  Out(E, Slot, '[Votes & Players After the Map]', CLR_HEADER);
-  Out(E, Slot, '  votedin, votedaway (votes won here), stayed, leftafter (2 min after the map)', WHITE);
-  Out(E, Slot, '[Combat & Objectives]', CLR_HEADER);
-  Out(E, Slot, '  kills, selfkills', WHITE);
-  if AllModes or ObjectiveMode(E) or (E.Match.GameStyle = GS_PM) then
-    Out(E, Slot, '  grabs, drops, thrown', WHITE);
-  if AllModes or CaptureStyle(E.Match.GameStyle) then Out(E, Slot, '  caps, returns, fastcap, avgcap', WHITE);
-  if AllModes or (E.TeamGame and E.Match.Survival) then Out(E, Slot, '  rwins', WHITE);
-  if AllModes or E.TeamGame then Out(E, Slot, '  comebacks, close', WHITE);
-  Out(E, Slot, '[Range, since 5.6 (the server bridges)]', CLR_HEADER);
-  Out(E, Slot, '  longesthit, hitdist (the hits'' distance), hitair, killair (how long the bullets flew)', WHITE);
-  Out(E, Slot, '[Dates, newest first]', CLR_HEADER);
-  Out(E, Slot, '  lastplayed (the last game with the statistics on), lastloaded (the map ran at all)', WHITE);
+  MetricGroups(E, Slot, TOPMAPS_GROUPS, AllModes, True, True);
   Footer(E, Slot, W);
   if not AllModes then Out(E, Slot, 'Metrics for every game mode: !topmapsby help all', CLR_HINT);
 end;

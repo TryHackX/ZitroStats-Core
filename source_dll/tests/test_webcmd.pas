@@ -7,8 +7,8 @@ program test_webcmd;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_db, zs_engine, zs_commands, zs_help, zs_testkit,
-  zs_testengine;
+  SysUtils, StrUtils, Classes, zs_types, zs_util, zs_config, zs_fileio, zs_db, zs_engine, zs_commands, zs_help,
+  zs_testkit, zs_testengine;
 
 const
   KEY_A = '0123456789abcdef0123456789abcdef';
@@ -66,9 +66,9 @@ begin
     Result := Engine.DB.Profiles[k]^.ID;
 end;
 
-{ what the library answers to a command of the website; '' = nothing within three seconds }
+{ what the library answers to a command of the website; '' = nothing within three seconds. Page: the page of its list }
 function Ask(const Text: AnsiString; Admin: Boolean = False; Viewer: LongInt = 0; const Key: AnsiString = KEY_A;
-  Age: LongInt = 0): AnsiString;
+  Age: LongInt = 0; Page: LongInt = 0): AnsiString;
 var
   Name: AnsiString;
   T0: Int64;
@@ -78,7 +78,7 @@ begin
   Inc(Job);
   Name := Dir + Format('webcmd-%.32x', [Job]);
   WriteFileAtomic(Name + '.txt', '1'#10 + BoolToStr(Admin, 'admin', 'player') + #10 + IntToStr(UnixNow - Age) + #10 +
-    IntToStr(Viewer) + #10 + Key + #10 + 'Zenek'#10 + Text + #10, False);
+    IntToStr(Viewer) + #10 + Key + #10 + 'Zenek'#10 + Text + #10 + IfThen(Page > 0, IntToStr(Page)) + #10, False);
   T0 := MonoMs;
   Result := '';
   while MonoMs - T0 < 3000 do
@@ -203,6 +203,15 @@ begin
   Check('with what the commands do', Has(T, '{"n":["rank"') and Has(T, '"u":"!rank [p]","w":"your place in the ranking'));
   Check('the ones of a player in the game are marked', Has(T, '"n":["hud"]') or Has(T, '"k":"g"'));
   Check('and none of an admin', not Has(T, 'zs_status') and not Has(T, '/kick') and not Has(T, '"k":"a"'));
+  { 7.31.0: the words the website offers while a command is typed }
+  Check('a request may name a page', Has(T, '"paging":true'));
+  Check('every m and flag has its words', Has(T, '"u":"!topby m* [pg]"') and Has(T, '"s":"players"') and
+    Has(T, '"s":"rivals"') and not Has(T, '"s":""'));
+  Check('the ones most people want first', Has(T, '"players":["kills","deaths","kdr",') and
+    Has(T, '"period":["points","kills",') and Has(T, '"rivals":["fights","kills",') and Has(T, '"w":["socom","deagle",') and
+    Has(T, '"topic":["top","stats",'));
+  Check('what no player has is not among those of one', Has(T, '"picks","pick%"') and
+    not Has(Copy(T, Pos('"ownweapons":', T), Pos(']', Copy(T, Pos('"ownweapons":', T), MaxInt))), 'picks'));
   SetLevel(2);
   Sleep(5600);
   Check('the list follows the setting', ReadWholeFile(Dir + 'webcmd.json', T) and Has(T, '"level":2') and
@@ -229,6 +238,15 @@ begin
   B := Ask('/zs_next');
   Check('/zs_next goes on in it', Is_(B, 'ok') and Has(B, '"page":2,'));
   Check('for that person only', Has(Ask('/zs_next', False, 0, KEY_B), 'Nothing to page through yet'));
+  A := Ask('!zitro all', False, 0, KEY_B, 0, 3);
+  Check('7.31.0: any page of a list at once', Is_(A, 'ok') and Has(A, '"page":3,') and Has(A, '[Page 3/') and
+    not Has(A, '[Page 1/'));
+  Check('/zs_prev goes on from there', Has(Ask('/zs_prev', False, 0, KEY_B), '"page":2,'));
+  Check('back to the first', Has(Ask('!zitro all', False, 0, KEY_B, 0, 1), '"page":1,'));
+  A := Ask('!zitro all', False, 0, KEY_B, 0, 999);
+  Check('a page past the end is the last one', Is_(A, 'ok') and Has(A, '"pages":') and not Has(A, '"page":999') and
+    not Has(A, '"page":1,'));
+  Check('a page of what is no list changes nothing', Has(Ask('!status bob', False, 0, KEY_B, 0, 4), 'First Seen'));
   Check('and the console has its own', Has(Ask('/zs_prev'), '"page":1,'));
 
   A := Ask('!stats', False, IdOf(1));
@@ -269,12 +287,14 @@ begin
   Check('/zs_status of an admin', Is_(A, 'ok') and Has(A, 'accounts'));
   Check('audit.log has who asked', Audited('admin command via website by Zenek: /zs_status'));
   Check('an admin sees the kind of an account', Has(Ask('!status bob', True), 'Account:'));
+  Ask('/rank bob', True);
   Check('a player still gets no admin command', Is_(Ask('/zs_status'), 'admin'));
   Check('a reset goes through the panel', Is_(Ask('/resetallplayersstats', True), 'panel') and
     Is_(Ask('/yes secret', True), 'panel') and Is_(Ask('/zs_setpass 1 secret', True), 'panel'));
   A := Ask('/players', True);
   Check('and leaves no password in the log', Audited('by Zenek: /players') and
     ReadWholeFile(IncludeTrailingPathDelimiter(Engine.LogDir) + 'audit.log', Log) and not Has(Log, 'secret'));
+  Check('7.31.0: what a player may ask as well is no command of an admin', not Has(Log, '/rank') and not Has(Log, '/status'));
   Check('/players has the slots', Is_(A, 'ok') and Has(A, 'Alice') and Has(A, 'Carl') and Has(A, 'Slot'));
   A := Ask('/kick bo', True);
   Check('/kick by a part of the name', Is_(A, 'ok') and Action(ACT_KICK, X) and (X.Slot = 2));

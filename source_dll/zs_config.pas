@@ -544,6 +544,11 @@ type
     { [MySQL] WebCommands: the commands typed in the chat of the website (zs_engine_webcmd.inc): 0 = none,
       1 = those of the players that only show something, 2 = also those of the website's admins }
     WebCommands: LongInt;
+    { [Rights]: the commands of the admins for people who are no admins of the server, by their SteamID
+      (zs_engine_staff.inc): the list of the website's panel, and who and which commands settings.ini names }
+    StaffFromWebsite: Boolean;
+    StaffAdmins, StaffModerators: AnsiString;
+    StaffAdminWords, StaffModWords: AnsiString;
     ClimbJsonPath: AnsiString;
     ClimbJsonTop: LongInt;             { the times of every map in climb.json }
     ClimbTierBase: array[1..6] of LongInt;   { the points of a map of each difficulty }
@@ -1286,6 +1291,11 @@ begin
   C.WebLiveChat := False;
   C.WebLiveChatLines := 20;
   C.WebCommands := 1;
+  C.StaffFromWebsite := True;
+  C.StaffAdmins := '';
+  C.StaffModerators := '';
+  C.StaffAdminWords := '*';
+  C.StaffModWords := 'players kick say pm map nextmap restart';
   C.ClimbJsonPath := 'nickreg/climb.json';
   C.ClimbJsonTop := 10;
   C.ClimbTierBase[1] := 10;
@@ -1723,6 +1733,7 @@ begin
       else if Section = 'accounts' then ReadAccounts
       else if Section = 'mail' then ReadMail
       else if Section = 'admin' then ReadAdmin
+      else if Section = 'rights' then ReadRights
       else if Section = 'messages' then ReadMessages
       else if Section = 'hud' then ReadHud
       else if Section = 'sprees' then ReadSprees

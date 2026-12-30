@@ -160,6 +160,24 @@ afpub_list('0');
 same($before, $GLOBALS['aft_queries'], 'the second ask comes from the cache');
 $key = 'list.0.' . afpub_limit() . '.' . (afpub_state()['updated'] ?? 0);
 same(['Ola'], array_column(afpub_cache($key), 'name'), 'the cache holds the filtered list only');
+// found by the computer it is one, whatever the player is called now; of several the one that played last, and one of Steam first
+$e->dst->exec("INSERT INTO zs_players (server_id, profile_id, name, last_seen) VALUES (1, 13, 'Ola before', '2026-12-14 19:59:00'), (2, 14, 'Ola on Steam', '2026-11-01 10:00:00')");
+$link = static function (string $rows) use ($e): ?array {
+    static $n = 0;
+    $e->dst->exec('DELETE FROM zs_afpub_profiles WHERE account_id = 3');
+    if ($rows !== '') $e->dst->exec("INSERT INTO zs_afpub_profiles (account_id, server_id, profile_id, how) VALUES $rows");
+    // another pass of the worker: the lists kept until now are old
+    $e->dst->exec("UPDATE zs_afpub_state SET value = value + 1 WHERE name = 'updated'");
+    afpub_state(true);
+    $list = afpub_list('7');
+    same(['Ola'], array_column($list, 'name'), 'the list, once more ' . ++$n);
+    return $list[0]['profile'];
+};
+same([1, 12], $link('(3, 1, 12, 2)'), 'a profile found by the computer is a link');
+same([1, 13], $link('(3, 1, 12, 2), (3, 1, 13, 2)'), 'of two the one that played last');
+same([2, 14], $link('(3, 1, 13, 2), (3, 2, 14, 1)'), 'the one of Steam before the one of the computer');
+same(null, $link('(3, 1, 99, 2)'), 'a profile that is gone is no link');
+same(null, $link('(3, 1, 12, 3)'), 'and the name alone still is none');
 // somebody who only looked in is not on it; short visits add up
 foreach ([[901, 'Looked in', 140], [902, 'Stayed', 180]] as [$id, $name, $seconds]) {
     q("INSERT INTO zs_afpub_accounts (account_id, name, last_visit, updated_at) VALUES (?, ?, '2026-12-14 11:00:00', '2026-12-14 11:00:00')", [$id, $name]);

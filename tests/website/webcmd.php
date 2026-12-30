@@ -1,20 +1,22 @@
 <?php
-// php tests/website/webcmd.php: 7.30.0. The commands of the game typed in the chat of the website (lib/webcmd.php): which
+// php tests/website/webcmd.php: 7.31.0. The commands of the game typed in the chat of the website (lib/webcmd.php): which
 // text is a command and whose, what never leaves the website (passwords, commands of others), the request for the worker, the
-// answer that comes back to the one who asked, the line of a public command and how long it stays, the pauses, what a player
-// hides, and the Polish words for every command of the library. Runs itself once for each kind of visitor.
+// answer that comes back to the one who asked, the line of a public command and how long it stays, another page of it, the
+// pauses, what a player hides, the words, players and maps offered behind a name (lib/webcmd_offer.php), and the Polish words
+// for every command of the library. Runs itself once for each kind of visitor.
 declare(strict_types=1);
 
 require __DIR__ . '/moderation.inc';
 const PLAYER_STEAM_BASE = '76561197960265728';
 const ZS_WEB_VERSION = 'test';
-foreach (['webchat', 'server_live', 'profile_hide', 'profile_links', 'webcmd_words', 'webcmd'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
+foreach (['webchat', 'server_live', 'profile_hide', 'profile_links', 'webcmd_words', 'webcmd', 'webcmd_offer'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
 function csrf_ok(): bool { return $GLOBALS['csrf'] ?? true; }
 
 $as = $argv[1] ?? '';
 $rights = isset($argv[2]) ? array_fill_keys(explode(',', $argv[2]), true) : [];
 moderation_site($as === '' ? 'member' : $as, $rights + ['show_stats' => true]);
 db()->exec('ALTER TABLE zs_players ADD COLUMN site_steam TEXT');
+db()->exec('ALTER TABLE zs_players ADD COLUMN last_seen TEXT');
 $box = sys_get_temp_dir() . '/zs-commands-' . bin2hex(random_bytes(6));
 foreach (['', '/inbox', '/commands'] as $folder) mkdir($box . $folder);
 register_shutdown_function(static function () use ($box): void {
@@ -37,14 +39,16 @@ $zs = [['n' => ['top', 'toplist'], 'u' => '!top [pg|p|m]', 'w' => 'the best play
     ['n' => ['Bad Name'], 'u' => '', 'w' => '', 'k' => 'p'], ['n' => 'text', 'u' => '', 'w' => '', 'k' => 'p'], ['n' => ['odd'], 'u' => '', 'w' => '', 'k' => '?'], 'text'];
 $af = [['n' => ['visits'], 'u' => 'visits [range]', 'w' => 'your visits: when, how long, from where', 't' => 'antifake', 'k' => 'q'],
     ['n' => ['top'], 'u' => 'top', 'w' => 'not this one', 't' => 'antifake', 'k' => 'q']];
-file_put_contents($box . '/webcmd-zs.json', json_encode(['v' => 1, 'script' => 'zs', 'level' => 2, 'commands' => $zs]));
-file_put_contents($box . '/webcmd-af.json', json_encode(['v' => 1, 'script' => 'af', 'level' => 1, 'commands' => $af]));
+// one with words for its arguments
+$zs[] = ['n' => ['topby'], 'u' => '!topby m* [pg]', 'w' => 'x', 't' => 'top', 'k' => 'p', 's' => 'players'];
+file_put_contents($box . '/webcmd-zs.json', json_encode(['v' => 1, 'script' => 'zs', 'level' => 2, 'paging' => true, 'commands' => $zs, 'sets' => ['players' => ['kills', 'deaths', 'two words', 5], 'w' => ['ak74'], 'maps' => 'text']]));
+file_put_contents($box . '/webcmd-af.json', json_encode(['v' => 1, 'script' => 'af', 'level' => 1, 'commands' => $af, 'sets' => ['range' => ['7d', '30d']]]));
 
 // a command of the visitor: [the HTTP code, its state or message, the request the worker gets (null: none)]
-$type = static function (string $text, string $whose = 'player') use ($box): array {
+$type = static function (string $text, string $whose = 'player', array $more = []) use ($box): array {
     @unlink(site_state_path('webcmd-1.json'));
     foreach (glob($box . '/commands/*') as $old) unlink($old);
-    $_POST = ['text' => $text, 'as' => $whose, 'csrf' => 'x'];
+    $_POST = ['text' => $text, 'as' => $whose, 'csrf' => 'x'] + $more;
     [$code, $out] = webcmd_post(1);
     $file = glob($box . '/commands/*.json')[0] ?? null;
     return [$code, $out['message'] ?? (isset($out['job']) ? 'sent' : ''), $file === null ? null : json_decode((string) file_get_contents($file), true) + ['id' => basename($file, '.json')]];
@@ -73,13 +77,13 @@ if ($as === 'other') {
 if ($as === 'admin') {
     // an admin of the panel without an account of the game
     [$code, $said, $job] = $type('/kick Frog', 'admin');
-    same([200, 'sent', 'zs', '/kick Frog', 'root', 0, true], [$code, $said, $job['to'], $job['text'], $job['name'], $job['viewer'], $job['admin']], 'the name for the log of the game');
+    same([200, 'sent', 'zs', '/kick Frog', 'root', 0, true, false], [$code, $said, $job['to'], $job['text'], $job['name'], $job['viewer'], $job['admin'], $job['mod']], 'the name for the log of the game');
     same([422, t('cmd_panel'), null], $type('/removeolderthan 5', 'admin'), 'what deletes stays in the panel');
     [, , $job] = $type('!top', 'player');
     same([false, true], [$job['ctx']['public'], $job['admin'] === false], 'without an account nothing is said to everybody');
     same('a', webcmd_find(1, 'bal', true)[1]['k'], '/bal of an admin is another one than the one of a player');
-    $offer = webcmd_offer(1);
-    same(['top', 'stats', 'bal', 'bal', 'v', 'players', 'kick', 'map', 'removeolderthan', 'zs_next', 'visits'], array_map(static fn(array $c): string => $c['n'][0], $offer), 'the hints: every command once');
+    $offer = webcmd_offer(1)['commands'];
+    same(['top', 'stats', 'bal', 'bal', 'v', 'players', 'kick', 'map', 'removeolderthan', 'zs_next', 'topby', 'visits'], array_map(static fn(array $c): string => $c['n'][0], $offer), 'the hints: every command once');
     check(str_contains(webcmd_attributes(1), 'data-cmd-admin="1"') && str_contains(webcmd_attributes(1), 'data-cmd-private="1"'), 'the field of an admin');
     echo "admin OK\n";
     exit;
@@ -87,18 +91,19 @@ if ($as === 'admin') {
 if ($as === 'moderator') {
     if (!$rights) {
         same([403, t('cmd_admin'), null], $type('/players', 'admin'), 'a moderator has no command of the admins by default');
-        check(!str_contains(webcmd_attributes(1), 'data-cmd-admin') && !in_array('kick', array_merge(...array_column(webcmd_offer(1), 'n')), true), 'nor sees one');
+        check(!str_contains(webcmd_attributes(1), 'data-cmd-admin') && !in_array('kick', array_merge(...array_column(webcmd_offer(1)['commands'], 'n')), true), 'nor sees one');
         echo "moderator OK\n";
         exit;
     }
     [$code, , $job] = $type('/kick Frog', 'admin');
-    same([200, true, 'Mod (mod)'], [$code, $job['admin'], $job['name']], 'the right to throw out');
+    same([200, true, true, 'Mod (mod)'], [$code, $job['admin'], $job['mod'], $job['name']], 'the right to throw out: a moderator\'s, for the game to hold');
     same([['action' => 'command', 'detail' => '/kick Frog']], rows('SELECT action, detail FROM zs_web_moderation_log'), 'the log of the moderation has it');
     same([403, t('cmd_admin'), null], $type('/map ctf_Run', 'admin'), 'and nothing else');
     same([403, t('cmd_admin'), null], $type('/bal', 'admin'), 'no command of the admins of ZitroStats');
     [, , $job] = $type('/stats', 'admin');
     same(false, $job['admin'], 'a player\'s command runs as a player\'s');
-    same(['top', 'stats', 'bal', 'v', 'players', 'kick', 'zs_next', 'visits'], array_map(static fn(array $c): string => $c['n'][0], webcmd_offer(1)), 'the hints know the right');
+    same(['top', 'stats', 'bal', 'v', 'players', 'kick', 'zs_next', 'topby', 'visits'], array_map(static fn(array $c): string => $c['n'][0], webcmd_offer(1)['commands']), 'the hints know the right');
+    check(str_contains(webcmd_attributes(1), 'data-cmd-admin="mod"'), 'the field of a moderator');
     echo "moderator with a right OK\n";
     exit;
 }
@@ -106,7 +111,8 @@ if ($as === 'moderator') {
 // ---- a text that is a command
 foreach (['!top' => ['!', 'top', ''], '/Stats  Major ' => ['/', 'stats', 'Major'], '! top 2' => ['!', 'top', '2'], '//login x y' => ['/', 'login', 'x y'], '!mapa_2 a b' => ['!', 'mapa_2', 'a b'],
     'top' => null, '!' => null, '/ ' => null, 'a !top' => null] as $text => $parts) same($parts, webcmd_parse((string) $text), 'the parts of ' . $text);
-same([['zs', 'af'], 10, 2], [array_keys(webcmd_lists(1)), count(webcmd_lists(1)['zs']['commands']), count(webcmd_lists(1)['af']['commands'])], 'the rows that are commands');
+same([['zs', 'af'], 11, 2], [array_keys(webcmd_lists(1)), count(webcmd_lists(1)['zs']['commands']), count(webcmd_lists(1)['af']['commands'])], 'the rows that are commands');
+same([['players' => ['kills', 'deaths'], 'w' => ['ak74']], true, false], [webcmd_lists(1)['zs']['sets'], webcmd_lists(1)['zs']['paging'], webcmd_lists(1)['af']['paging']], 'the words of the arguments, without what is none; whether a page can be asked for');
 same([], webcmd_lists(2), 'a server without the exchange has none');
 same(['zs', 'p'], [webcmd_find(1, 'top', false)[0], webcmd_find(1, 'bal', false)[1]['k']], 'a name both scripts have belongs to ZitroStats; !bal is the one of a player');
 
@@ -138,6 +144,13 @@ same([1, 'Player', '!top 2', 0, strtoupper(community_owner('steam:3'))], [(int) 
 $shared = webcmd_shared(1, $a['line']);
 same(['!top 2', 'Player', 2, 5, $a['lines']], [$shared['text'], $shared['name'], $shared['page'], $shared['pages'], $shared['lines']], 'everybody can open the answer');
 same(null, webcmd_shared(2, $a['line']), 'on its own server only');
+// another page of it for one reader: the same command about the same player, and nothing new in the chat
+[$code, , $job] = $type('/stats', 'player', ['line' => (string) $a['line'], 'page' => '4']);
+same([200, '/top 2', 4, 30, false, false], [$code, $job['text'], $job['page'], $job['viewer'], $job['admin'], $job['ctx']['public']], 'page 4 of the public answer');
+q('UPDATE zs_web_chat_lines SET answer=REPLACE(answer, \'"viewer":30\', \'"viewer":77\') WHERE id=?', [$a['line']]);
+same(77, $type('', 'player', ['line' => (string) $a['line'], 'page' => '1'])[2]['viewer'], 'about the one who asked it, not about the reader');
+same([404, t('cmd_gone'), null], $type('', 'player', ['line' => (string) ($a['line'] + 1), 'page' => '1']), 'a line that is none');
+same([5, 0, 0], array_map(static fn(string $page): int => $type('/top', 'player', ['page' => $page])[2]['page'], ['5', '-3', 'x']), 'the page of one\'s own command');
 q('UPDATE zs_web_chat_lines SET at=? WHERE id=?', [time() - WEBCMD_SHOWN - 5, $a['line']]);
 same(null, webcmd_shared(1, $a['line']), 'an hour later it is gone from the chat');
 webcmd_gc();
@@ -183,6 +196,38 @@ write_site_file('webcmd-1.json', $many(WEBCMD_LIMITS['public'], 1));
 check(webcmd_wait(1, 'k', true) > 40 && webcmd_wait(1, 'k', false) === 0, 'those for everybody are fewer');
 write_site_file('webcmd-1.json', $many(WEBCMD_LIMITS['server'], 0));
 check(webcmd_wait(1, 'other', false) > 40, 'the commands of the whole server');
+
+// ---- the words behind the name of a command
+$slots = static fn(string $usage, string $set = '', string $script = 'zs', string $kind = 'p', string $name = 'x'): array => webcmd_slots(['n' => [$name], 'u' => $usage, 'k' => $kind, 's' => $set], $script);
+same([], $slots('!bal'), 'a command without arguments');
+same([['g' => 0, 'r' => 1, 'm' => 5, 's' => ['zs.players']], ['n' => 1, 'g' => 1]], $slots('!topby m* [pg]', 'players'), 'a column, then a page');
+same([1, 'player', 5, ['zs.players'], false], [($s = $slots('!top [pg|p|m]', 'players')[0])['n'], $s['f'], $s['m'], $s['s'], isset($s['r'])], 'one of three, or none');
+same(['map', ['on', 'off'], 0], [($s = $slots('/x [map on|off]'))[0]['f'], $s[1]['w'], $s[1]['g']], 'two arguments in one pair of brackets');
+same([['online', 1], [['site.time'], 1], [1, 0]], [[($s = $slots('/ban p* time* [why]', '', 'zs', 's'))[0]['f'], $s[0]['r']], [$s[1]['s'], $s[1]['r']], [$s[2]['x'], $s[2]['r'] ?? 0]], 'a player who is there, a time, a reason');
+same([['0', '1', '2', '3', '4', '5', '6'], ['zs.topic'], ['zs.w']], [$slots('/climb_tier map* 0-6*')[1]['w'], $slots('!zitro [t|pg|all]', '', 'zs', 'p', 'zitro')[0]['s'], $slots('!x w* [p]')[0]['s']], 'digits, topics, weapons');
+same([['site.which'], 'player', ['af.values']], [($s = $slots('checkd <n|s|h|i> <name/#id> [sort]', 'values', 'af'))[0]['s'], $s[1]['f'], $s[2]['s']], 'the arguments of AntiFake');
+same([['af.range'], 'player', ['strong', 'top']], [$slots('visits [name/#id] [range]', '', 'af')[1]['s'], ($s = $slots('alts [name/#id|strong|top]', '', 'af'))[0]['f'], $s[0]['w']], 'its ranges and its own words');
+$offer = webcmd_offer(1);
+$row = array_column($offer['commands'], null, 'u')[webcmd_usage('!topby m* [pg]')];
+same([['zs.players' => ['kills', 'deaths'], 'af.range' => ['7d', '30d']], 2, ['zs.players'], false], [$offer['sets'], count($row['a']), $row['a'][0]['s'], isset($row['af'])], 'the hints carry the words their commands name');
+same(['data-cmd-pages="zs"', false], [preg_match('/data-cmd-pages="[^"]*"/', webcmd_attributes(1), $m) ? $m[0] : '', str_contains(webcmd_attributes(1), 'data-cmd-admin')], 'the script that takes a page');
+
+// ---- the players and the maps for the word being typed
+$found = static fn(string $what, string $q, string $script = 'zs'): array => array_map(static fn(array $f): string => $f['v'] . '=' . $f['w'], webcmd_suggest(1, $what, $q, $script, false));
+$names = array_column(rows('SELECT profile_id, name FROM zs_players WHERE server_id=1'), 'name', 'profile_id');
+check(count($names) > 2 && in_array('Other', $names, true), 'the players of the test');
+same(['Other=Other'], $found('player', 'oth'), 'by the beginning of a name, letter case aside');
+same(['#40=Other'], $found('player', '#40'), 'by the number of the account');
+q('UPDATE zs_players SET name=? WHERE server_id=1 AND profile_id=30', ['Two Words']);
+same(['#30=Two Words'], $found('player', 'words'), 'a name with a space goes in as the number of the account');
+same(['"Two Words"=Two Words'], $found('player', 'words', 'af'), 'for AntiFake in quotes: its accounts have other numbers');
+q('UPDATE zs_players SET name=? WHERE server_id=1 AND profile_id=30', ['Other']);
+$two = $found('player', 'other');
+sort($two);
+same(['#30=Other', '#40=Other'], $two, 'two of one name are told apart by their numbers');
+q('UPDATE zs_players SET name=? WHERE server_id=1 AND profile_id=30', ['kills']);
+same(['#30=kills'], $found('player', 'kills'), 'a name that is a word of the commands as well');
+same([[], [], []], [$found('player', '%'), $found('online', 'oth'), $found('account', 'oth')], 'no wildcard; nobody is on the server; the numbers of AntiFake are for admins');
 
 // ---- the words
 same(['<sort by> [page]', '[page|player|sort by]', '[range]', ''], [webcmd_usage('!topby m* [pg]'), webcmd_usage('!top [pg|p|m]'), webcmd_usage('visits [range]'), webcmd_usage('!bal')], 'the arguments written out');

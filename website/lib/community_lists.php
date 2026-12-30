@@ -157,7 +157,7 @@ function community_list_view(string $list, array $member, array $base, bool $own
         $few = $list === 'rated' && $n < (RATING_LEAST[$kind] ?? 1);
         echo '<td class="map-score">' . ($few ? '<span class="dim" title="' . h(t('stars_too_few', RATING_LEAST[$kind] ?? 1)) . '">–</span>'
             : rating_table_stars($n, $mean, $link . '#rating')) . '</td><td class="r dim">' . h(community_date((int) $r['at'], false)) . '</td>';
-        if ($own && $list === 'fav') echo '<td class="fav-cell">' . community_heart($rsid, (string) $r['name'], true) . '</td>';
+        if ($own && $list === 'fav') echo '<td class="fav-cell">' . map_acts(community_heart($rsid, (string) $r['name'], true), list_add_button($rsid, (string) $r['name'])) . '</td>';
         echo '</tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params, '', 'lp');

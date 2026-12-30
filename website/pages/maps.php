@@ -192,17 +192,16 @@ function maps_climb_list(int $all): void
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['map_name'], 'sm', $sid)
             . '</td><td class="mapname-cell cell-main">' . map_link($m['map_name']) . climb_points_badge($m['scores'] ?? null, true)
             . tele_badge($teles[mb_strtolower($m['map_name'], 'UTF-8')] ?? null)
-            . '<span class="cell-acts">' . community_list_heart($sid,$m['map_name'],$favs) . list_add_button($sid,$m['map_name']) . '</span></td>'
+            . map_acts(community_list_heart($sid,$m['map_name'],$favs), list_add_button($sid,$m['map_name'])) . '</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['map_name'],[$sid],$mine).'</td>' : '')
             . '<td>' . climb_kind_label((string) $m['kind'], true) . '</td><td><span class="tier t' . $tier . '">'
             . h(tier_name($tier)) . '</span>' . ((int) $m['tier'] === 0 && $tier > 0 ? ' <span class="dim" title="' . h(t('auto_tier'))
             . '">*</span>' : '') . '</td><td class="r">' . wr_cell((int) $m['pure_wr_ticks'], (int) $m['pure_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0)
             . '</td>' . ($save ? '<td class="r">' . wr_cell((int) $m['save_wr_ticks'], (int) $m['save_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['save'] ?? 0) . '</td>' : '')
-            . '<td class="r map-record-at">' . maps_record_cell($m['record_at'], $m['record_kind']) . '</td>'
-            . '<td class="r map-last-finish">' . ($m['last_finish'] === null ? '<span class="dim">-</span>' : maps_date_text($m['last_finish'])) . '</td><td class="r">'
+            . '<td class="r map-when map-record-at">' . maps_record_cell($m['record_at'], $m['record_kind']) . '</td>'
+            . '<td class="r map-when map-last-finish">' . ($m['last_finish'] === null ? '<span class="dim">-</span>' : maps_date_text($m['last_finish'])) . '</td><td class="r">'
             . (int) $m['pure_finishers'] . ((int) $m['save_finishers'] > 0 ? ' <span class="dim">+' . (int) $m['save_finishers']
-            . '</span>' : '') . '</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r dim">' . h(fmt_date($m['first_date'],
-            false)) . '</td></tr>';
+            . '</span>' : '') . '</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r dim map-when">' . maps_date_text((string) $m['first_date']) . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params) . '</section>';
 }
@@ -275,11 +274,11 @@ function maps_all_list(int $all): void
     echo '</tr></thead><tbody>';
     foreach ($maps as $m) {
         echo '<tr><td class="thumbcell">' . map_thumb_preview($m['name'], 'sm', $sid) . '</td><td class="mapname-cell">'.map_link($m['name'])
-            . '<span class="cell-acts">'.community_list_heart($sid,$m['name'],$favs).list_add_button($sid,$m['name']).'</span></td>'
+            . map_acts(community_list_heart($sid,$m['name'],$favs), list_add_button($sid,$m['name'])).'</td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['name'],[$sid],$mine).'</td>' : '')
             . ($fights ? '<td class="r">' . fmt_num($m['plays']) . '</td><td class="r">' . fmt_num($m['kills']) . '</td>' : '')
             . '<td class="r">' . fmt_num($m['caps']) . '</td><td class="r">' . h(fmt_hours($m['playtime_sec'])) . '</td><td class="r dim">'
-            . h(fmt_date($m['last_played'], false)) . '</td></tr>';
+            . maps_date_text((string) $m['last_played']) . '</td></tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params + ['sort' => $sort]) . '</section>';
 }
@@ -351,8 +350,8 @@ function maps_record_cell(?string $at, ?string $kind): string
     return maps_date_text($at, in_array($mode, ['PURE', 'SAVE'], true) ? ' <span class="mode" title="' . h(t('maps_record_of', $mode)) . '">' . $mode . '</span>' : '');
 }
 
-// a date and time of the Climb maps list that may break between the day and the time (with what follows the
-// time: the mark of a record), so the list keeps all its columns in a narrower window without scrolling
+// a date and time of the lists of maps that may break between the day and the time (with what follows the
+// time: the mark of a record), so a list keeps all its columns in a narrower window without scrolling
 function maps_date_text(string $at, string $after = ''): string
 {
     $text = fmt_date($at);

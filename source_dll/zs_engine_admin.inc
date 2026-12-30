@@ -93,10 +93,14 @@ begin
     Idx := E.Identity.ProfileIndex(Slot);
     if E.DB.Valid(Idx) then
       Who := Who + Format(', account #%d', [E.DB.Profiles[Idx]^.ID]);
+    { no admin of the server: the rights of [Rights] }
+    if not E.Live[Slot].Admin and (E.StaffRole(Slot) <> '') then
+      Who := Who + ', ' + E.StaffRole(Slot) + ' by SteamID';
     Who := Who + ')';
   end;
   Result := Format('admin command via %s by %s: /%s', [SOURCES[EnsureRange(Src, 0, 2)], Who, Cmd]);
-  if IsSoldatAdminCommand(Cmd) then
+  { for somebody with rights by their SteamID the library does it, not the server }
+  if IsSoldatAdminCommand(Cmd) and ((Src = SRC_CONSOLE) or E.Live[Slot].Admin or (E.StaffRole(Slot) = '')) then
     Result := Result + ' (Soldat)';
   for k := 1 to High(W) do
     if k >= AuditHiddenFrom(Cmd) then
@@ -112,7 +116,7 @@ procedure TZSEngine.EvCommand(var E: TZSEvent);
 var
   S, Src, k: LongInt;
   W: TStringArray;
-  Admin: Boolean;
+  Admin, Staff: Boolean;
   NowMs: Int64;
   Bare: AnsiString;
 begin
@@ -125,6 +129,7 @@ begin
     Exit;
   end;
   Admin := (E.I[1] <> 0) or (Src = SRC_CONSOLE);
+  Staff := False;
   W := SplitWords(E.S1);
   if Length(W) = 0 then
     Exit;
@@ -132,7 +137,7 @@ begin
   W[0] := NormalizeCommand(W[0]);
   try
     { a Soldat admin command: the server runs it, only the audit line is left to write }
-    if E.I[2] <> 0 then
+    if E.I[2] = 1 then
     begin
       if Src = SRC_CONSOLE then
         S := 0;
@@ -173,6 +178,21 @@ begin
         Say(S, 'Wait a moment - your last answers are still being sent.', CLR_WARN);
         Exit;
       end;
+      { [Rights]: a command of the server the player may use by their SteamID; the server refuses it to them }
+      if E.I[2] = 2 then
+      begin
+        Bare := BareCommand(W[0]);
+        if not StaffMay(S, Bare) then
+          Say(S, 'This command is for admins.', CLR_BAD)
+        else
+        begin
+          Audit(AdminCommandLine(Self, S, Src, W));
+          if not WebServerCommand(Bare, W, S) then
+            Say(S, 'Usage: /map <map> - a part of its name is enough', CLR_WARN);
+        end;
+        Exit;
+      end;
+      Staff := not Admin and StaffUses(S, W[0]);
     end;
     { a password or an address given now would be gone after the restart }
     if (S > 0) and FReadOnly and (Src <> SRC_CHAT) and (Pos(' ' + StringReplace(LowerCase(W[0]), '/', '', []) + ' ',
@@ -183,6 +203,7 @@ begin
     end;
     if (S > 0) and Identity.HandleCommand(S, W, Src = SRC_CHAT) then
       Exit;
+    Admin := Admin or Staff;
     if Admin and IsAdminCommand(W[0]) then
       Audit(AdminCommandLine(Self, S, Src, W));
     if Admin and AdminCommand(S, W, Src) then
