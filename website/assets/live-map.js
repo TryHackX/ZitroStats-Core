@@ -21,7 +21,7 @@ function framesOf(packet) {
 // a message written only for the website comes with its id instead of a number (and "site"); a message of the
 // website the game said names the job it came from (wid: the form sees it arrive, assets/app.js)
 function chatView(panel) {
-  const box=panel.querySelector('[data-live-chat]'), list=box && box.querySelector('ol');
+  const box=panel.querySelector('[data-live-chat]'), list=box && box.querySelector('ol'), scroll=box && box.querySelector('[role=log]');
   // for the moderation: the form of the buttons that take a line off the website (lib/server_live.php live_chat_form)
   const form=list && list.closest('.chat-hide-form');
   let shownMap=null, lastGame=-Infinity, quiet=0;
@@ -70,8 +70,19 @@ function chatView(panel) {
     // a line written on the website (lib/webchat.php): its badge before the name
     if (l.web) { const b=document.createElement('span'); b.className='badge info chat-web'; b.textContent=panel.dataset.chatWeb||'WWW'; li.classList.add('from-web'); who.prepend(b,' '); }
     if (l.spec) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSpec+')'; who.append(s); }
-    if (l.site) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSite+')'; who.append(s); li.classList.add('web-only'); }
-    what.className='what'; what.textContent=l.text;
+    if (l.site) li.classList.add('web-only');
+    if (l.site && !l.cmd) { const s=document.createElement('small'); s.className='dim'; s.textContent=' ('+panel.dataset.chatSite+')'; who.append(s); }
+    what.className='what';
+    // a command of the game typed for everybody: its answer opens from the line (assets/chat.js)
+    if (l.cmd && Number.isInteger(l.id)) {
+      const text=document.createElement('code'), open=document.createElement('a'), to=new URL(box.dataset.cmdUrl,location.href);
+      to.searchParams.set('line',l.id);
+      text.className='cmd-text'; text.textContent=l.text;
+      open.className='cmd-open'; open.href=to.href;
+      open.innerHTML='<i class="fa-solid fa-terminal" aria-hidden="true"></i>'; open.append(box.dataset.cmdAnswer);
+      li.dataset.cmd=l.id; li.classList.add('cmd-line');
+      what.append(text,' ',open);
+    } else what.textContent=l.text;
     if (l.t) {
       const at=new Date(l.t*1000), time=document.createElement('time');
       li.dataset.day=dayOf.format(at);
@@ -94,28 +105,30 @@ function chatView(panel) {
     showing(true);
     const fresh=lines.filter(l=>l && keyOf(l) && typeof l.name==='string' && typeof l.text==='string');
     const newestGame=fresh.reduce((n,l)=>Number.isInteger(l.n) ? Math.max(n,l.n) : n,-Infinity);
-    const stick=list.scrollHeight-list.scrollTop-list.clientHeight<24;
+    let changed=true;
     if (mapName!==shownMap || newestGame<lastGame) {
-      list.setAttribute('aria-live','off');
+      scroll.setAttribute('aria-live','off');
       clearTimeout(quiet);
-      quiet=setTimeout(()=>list.setAttribute('aria-live','polite'),1000);
+      quiet=setTimeout(()=>scroll.removeAttribute('aria-live'),1000);
       list.replaceChildren(...fresh.map(line));
+      scroll.scrollTop=0;
       shown.clear();
       for (const l of fresh) shown.add(keyOf(l));
       shownMap=mapName; lastGame=newestGame;
     } else {
       let added=0;
       // the answer has every line there is: one that is not in it is too old or was taken off the website
-      const there=new Set(fresh.map(keyOf));
-      for (const li of [...list.children]) if (li.dataset.key && !there.has(li.dataset.key)) { shown.delete(li.dataset.key); li.remove(); }
-      for (const l of fresh) {
-        const key=keyOf(l);
-        if (shown.has(key)) continue;
-        if (!added) list.querySelector('.live-chat-empty')?.remove();
-        list.append(line(l)); shown.add(key); added++;
-      }
+      const there=new Set(fresh.map(keyOf)), gone=[...list.children].filter(li=>li.dataset.key && !there.has(li.dataset.key)), come=fresh.filter(l=>!shown.has(keyOf(l)));
+      changed=gone.length>0 || come.length>0;
+      if (changed) chatKeep(scroll,()=>{
+        for (const li of gone) { shown.delete(li.dataset.key); li.remove(); }
+        for (const l of come) {
+          if (!added) list.querySelector('.live-chat-empty')?.remove();
+          list.append(line(l)); shown.add(keyOf(l)); added++;
+        }
+      });
       lastGame=Math.max(lastGame,newestGame);
-      // a folded chat counts them (chatLayout)
+      // a folded chat counts them (assets/chat.js)
       if (added) box.dispatchEvent(new CustomEvent('zs-chat-new',{detail:added}));
     }
     days();
@@ -123,107 +136,14 @@ function chatView(panel) {
       const empty=document.createElement('li');
       empty.className='live-chat-empty dim'; empty.textContent=panel.dataset.chatEmpty; list.append(empty);
     }
-    if (stick) list.scrollTop=list.scrollHeight;
+    // the answers of this visitor take their places again (assets/chat.js)
+    if (changed) box.dispatchEvent(new CustomEvent('zs-chat-drawn',{bubbles:true}));
   };
-}
-
-// the chat beside the live map: its width from the handle between them (dragged, the arrow keys on it; a double
-// click gives back the width of the page) and the button that folds it to a strip, which counts the lines that come
-// while it is folded. Both are kept in the browser. In the narrow layout (the chat under the map) the handle is hidden.
-function chatLayout(panel) {
-  const layout=panel.querySelector('.motion-layout'), box=layout && layout.querySelector('[data-live-chat]');
-  const grip=layout && layout.querySelector('.live-chat-resizer'), fold=box && box.querySelector('.live-chat-fold');
-  // only the chat (the map hidden)
-  const only=box && box.querySelector('.live-chat-only');
-  if (!layout || !box || !grip || !fold || layout.dataset.chatLayout) return;
-  layout.dataset.chatLayout='1';
-  const icon=fold.querySelector('.fa-solid'), badge=fold.querySelector('.live-chat-unread');
-  const keep=(key,value)=>{ try { if (value===null) localStorage.removeItem(key); else localStorage.setItem(key,value); } catch (e) { /* not kept (private mode) */ } };
-  const kept=key=>{ try { return localStorage.getItem(key); } catch (e) { return null; } };
-  let want=0, unread=0;
-  // from 14rem to 60% of the layout: the map keeps the most of it
-  function bounds() {
-    const lo=14*(parseFloat(getComputedStyle(document.documentElement).fontSize) || 16);
-    return [Math.round(lo), Math.round(Math.max(lo, layout.clientWidth*0.6))];
-  }
-  function apply() {
-    if (!want) { layout.style.removeProperty('--chat-w'); grip.removeAttribute('aria-valuenow'); return; }
-    const [lo,hi]=bounds(), w=Math.round(Math.min(hi,Math.max(lo,want)));
-    layout.style.setProperty('--chat-w',w+'px');
-    grip.setAttribute('aria-valuemin',String(lo));
-    grip.setAttribute('aria-valuemax',String(hi));
-    grip.setAttribute('aria-valuenow',String(w));
-  }
-  function setWidth(px,save) {
-    const [lo,hi]=bounds();
-    want=Math.round(Math.min(hi,Math.max(lo,px)));
-    apply();
-    if (save) keep('zs-live-chat-width',String(want));
-  }
-  want=parseInt(kept('zs-live-chat-width') || '',10) || 0;
-  apply();
-  grip.addEventListener('pointerdown',e=>{
-    if (e.button!==0) return;
-    e.preventDefault();
-    grip.setPointerCapture(e.pointerId);
-    layout.classList.add('chat-resizing');
-    const right=layout.getBoundingClientRect().right;
-    const move=ev=>setWidth(right-ev.clientX-grip.offsetWidth/2,false);
-    const stop=()=>{
-      grip.removeEventListener('pointermove',move);
-      grip.removeEventListener('pointerup',stop);
-      grip.removeEventListener('pointercancel',stop);
-      layout.classList.remove('chat-resizing');
-      if (want) keep('zs-live-chat-width',String(want));
-    };
-    grip.addEventListener('pointermove',move);
-    grip.addEventListener('pointerup',stop);
-    grip.addEventListener('pointercancel',stop);
-  });
-  grip.addEventListener('keydown',e=>{
-    const step=e.shiftKey ? 64 : 16, now=box.getBoundingClientRect().width, [lo,hi]=bounds();
-    const to={ArrowLeft:now+step, ArrowRight:now-step, Home:lo, End:hi}[e.key];
-    if (to===undefined) return;
-    e.preventDefault();
-    setWidth(to,true);
-  });
-  grip.addEventListener('dblclick',()=>{ want=0; apply(); keep('zs-live-chat-width',null); });
-  // a narrower window keeps the chat within its bounds; a wider one gives back the width that was chosen
-  if ('ResizeObserver' in window) new ResizeObserver(()=>{ if (want) apply(); }).observe(layout);
-  function setOnly(on,save) {
-    if (!only) return;
-    layout.classList.toggle('chat-only',on);
-    only.setAttribute('aria-pressed',on ? 'true' : 'false');
-    // the opposite of a folded chat: one ends the other
-    if (on && layout.classList.contains('chat-folded')) setFolded(false,save);
-    if (save) keep('zs-live-chat-only',on ? '1' : null);
-  }
-  function setFolded(on,save) {
-    if (on && layout.classList.contains('chat-only')) setOnly(false,save);
-    layout.classList.toggle('chat-folded',on);
-    const label=on ? panel.dataset.chatShow : panel.dataset.chatHide;
-    fold.setAttribute('aria-expanded',on ? 'false' : 'true');
-    if (label) { fold.setAttribute('aria-label',label); fold.title=label; }
-    if (icon) icon.className='fa-solid '+(on ? 'fa-comments' : 'fa-angles-right');
-    if (!on) { unread=0; if (badge) badge.hidden=true; }
-    if (save) keep('zs-live-chat-folded',on ? '1' : null);
-  }
-  setFolded(kept('zs-live-chat-folded')==='1',false);
-  fold.addEventListener('click',()=>setFolded(!layout.classList.contains('chat-folded'),true));
-  setOnly(kept('zs-live-chat-only')==='1',false);
-  if (only) only.addEventListener('click',()=>setOnly(!layout.classList.contains('chat-only'),true));
-  box.addEventListener('zs-chat-new',e=>{
-    if (!layout.classList.contains('chat-folded') || !badge) return;
-    unread+=e.detail || 0;
-    badge.textContent=unread>99 ? '99+' : String(unread);
-    badge.hidden=false;
-  });
 }
 
 export function startLive(v) {
   const panel=v.box.closest('.motion-view'), select=panel.querySelector('select'), title=panel.querySelector('[data-map-name]');
   const status=panel.querySelector('.live-state') || panel.querySelector('[role=status]'), showChat=chatView(panel);
-  chatLayout(panel);
   const tools=panel.querySelector('[data-live-tools]');
   let toolsFor='';
   const roster=panel.querySelector('.live-profiles'), profiles=new Map();

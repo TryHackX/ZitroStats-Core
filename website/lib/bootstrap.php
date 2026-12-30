@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.29.0');
+define('ZS_WEB_VERSION', '7.30.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -74,6 +74,7 @@ require __DIR__ . '/pms.php';
 require __DIR__ . '/zipstream.php';
 require __DIR__ . '/allmaps.php';
 require __DIR__ . '/community.php';
+require __DIR__ . '/rights.php';
 require __DIR__ . '/favorites.php';
 require __DIR__ . '/ratings_members.php';
 require __DIR__ . '/community_lists.php';
@@ -97,6 +98,8 @@ require __DIR__ . '/follows.php';
 require __DIR__ . '/profile_links.php';
 require __DIR__ . '/server_live.php';
 require __DIR__ . '/webchat.php';
+require __DIR__ . '/webcmd_words.php';
+require __DIR__ . '/webcmd.php';
 // comments, messages, friends, blocks and reports of contents
 require __DIR__ . '/richtext.php';
 require __DIR__ . '/people.php';

@@ -82,7 +82,7 @@ begin
     FActions[FActionCount] := A;
     FActions[FActionCount].SlotSession := -1;
     if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) and (A.Kind in [ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT,
-      ACT_KICK, ACT_MOVE, ACT_SETTEAM, ACT_CLIMB_RESPAWN, ACT_CLIMB_SPAWNPOS]) then
+      ACT_KICK, ACT_BAN, ACT_MOVE, ACT_SETTEAM, ACT_CLIMB_RESPAWN, ACT_CLIMB_SPAWNPOS]) then
       FActions[FActionCount].SlotSession := FEngineSession[A.Slot];
     LinkAction(FActionCount);
     Inc(FActionCount);
@@ -113,7 +113,7 @@ end;
 function TZSEngine.PaceStream(const A: TZSAction): LongInt;
 begin
   case A.Kind of
-    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_KICK, ACT_SETTEAM, ACT_MOVE:
+    ACT_CONSOLE, ACT_BIGTEXT, ACT_WORLDTEXT, ACT_KICK, ACT_BAN, ACT_SETTEAM, ACT_MOVE:
       if (A.Slot >= 1) and (A.Slot <= MAX_PLAYERS) then
         Result := A.Slot
       else
@@ -140,7 +140,7 @@ begin
         Inc(FPaceSlotLines[Stream]);
       end;
     { a kick rewrites the ban lists and runs every script's OnLeave: counted like a move }
-    ACT_MOVE, ACT_SETTEAM, ACT_KICK:
+    ACT_MOVE, ACT_SETTEAM, ACT_KICK, ACT_BAN:
       begin
         if FPaceMoves >= PACE_MOVES then
           Exit;

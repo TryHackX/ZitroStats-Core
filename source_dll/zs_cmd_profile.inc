@@ -524,7 +524,9 @@ begin
   end
   else
     Account := 'Account: computer, no password';
-  Out(E, Slot, Account, CLR_ACTIVITY);
+  { on the website this is the player's own business (their account page shows it) and the admins' }
+  if not E.WebAsk.Running or CallerAdmin then
+    Out(E, Slot, Account, CLR_ACTIVITY);
 
   S := SlotOfIndex(E, Idx);
   if S = 0 then

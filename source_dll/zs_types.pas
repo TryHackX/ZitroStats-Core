@@ -8,8 +8,8 @@ uses
   SysUtils, Classes, zs_climb_histogram;
 
 const
-  ZS_VERSION_STR = '7.29.0';
-  ZS_API_VERSION = 30;
+  ZS_VERSION_STR = '7.30.0';
+  ZS_API_VERSION = 31;
 
   MAX_PLAYERS = 32;
   MAX_STRING_LEN = 64;
@@ -198,6 +198,10 @@ const
   { !resflag passed: main.pas puts the flags of P1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn
     points - those nobody carries, also those in their bases - and answers with FLAG_RESET }
   ACT_FLAG_RESET = 20;
+  { an admin of the website (zs_engine_webcmd.inc): the map starts again }
+  ACT_RESTART = 21;
+  { ... the player is banned for P1 minutes; Text = why }
+  ACT_BAN = 22;
 
   { P1 of ACT_CLIMB_MAP }
   CF_BOOST_KITS = 16;

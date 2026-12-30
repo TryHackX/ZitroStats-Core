@@ -409,6 +409,61 @@ function table_order_sql(array $order, array $columns, string $fallback): string
     return implode(', ', $terms);
 }
 
+// ---- a random order ----
+// The number of a draw stands in the address (draw=): its pages, and the way back from a map, show the same order. An
+// address that asks for a random order without a number gets a new one, so a search and "Shuffle again" draw again.
+
+// the draw of the address; without one the visitor goes to the same page with a new draw ($set: what else changes there)
+function draw_or_new(array $set = []): int
+{
+    $draw = get_int('draw');
+    if ($draw > 0) return $draw;
+    $params = array_filter($_GET, static fn($v): bool => is_string($v) && mb_check_encoding($v, 'UTF-8'));
+    unset($params['page']);
+    redirect(url(['draw' => (string) random_int(1, 999999)] + $set + $params));
+}
+
+// the place of $name in a draw: its own, so what is added meanwhile moves nothing else
+function draw_place(int $draw, string $name): string
+{
+    return hash('xxh32', $draw . ':' . $name);
+}
+
+// $records in the order of the draw; $name: what tells one from another
+function draw_order(array $records, int $draw, callable $name): array
+{
+    $places = array_map(static fn($r): string => draw_place($draw, $name($r)), $records);
+    asort($places, SORT_STRING);
+    return array_map(static fn($k) => $records[$k], array_keys($places));
+}
+
+// The orders of a table as a field beside its search, for whoever does not look for them in the headers (a phone shows
+// none): $options: [what the address says => the words], '' the table's own order. An order put together with the headers
+// stands there as well. A random order brings the button that draws again.
+function order_field(array $params, array $options, string $anchor = ''): string
+{
+    $now = (string) ($params['order'] ?? '');
+    $out = '<form class="order-field" method="get" action="' . h(base_path() . 'index.php' . ($anchor === '' ? '' : '#' . rawurlencode($anchor))) . '">';
+    if (all_servers_view() || count(cfg('servers', [])) > 1) $out .= '<input type="hidden" name="s" value="' . h((string) server_scope_param()) . '">';
+    foreach ($params as $k => $v) {
+        if (!in_array($k, ['s', 'order', 'draw', 'page'], true) && (string) $v !== '') $out .= '<input type="hidden" name="' . h((string) $k) . '" value="' . h((string) $v) . '">';
+    }
+    if (!isset($options[$now])) $options[$now] = t('order_own');
+    $out .= '<label><span>' . h(t('allmaps_sort')) . '</span><select name="order" data-autosubmit data-apply="' . h(t('ml_apply')) . '">';
+    foreach ($options as $value => $words) {
+        $out .= '<option value="' . h((string) $value) . '"' . ((string) $value === $now ? ' selected' : '') . '>' . h($words) . '</option>';
+    }
+    return $out . '</select></label><noscript><button type="submit">' . h(t('ml_apply')) . '</button></noscript>'
+        . ($now === 'random' ? draw_button(true) : '') . '</form>';
+}
+
+// the button of a form that draws a random order; $again: one is shown already
+function draw_button(bool $again): string
+{
+    return '<button class="btn" name="draw" value="new" title="' . h(t('allmaps_shuffle_hint')) . '">' . site_icon('shuffle') . ' '
+        . h(t($again ? 'allmaps_shuffle_again' : 'allmaps_shuffle')) . '</button>';
+}
+
 // Snapshots and the demo directory already reside in memory. PHP's stable sort keeps the
 // published order for ties, including when all selected columns are removed.
 function ordered_records(array $records, array $order, array $columns): array

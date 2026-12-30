@@ -286,6 +286,20 @@ function toast(text, bad, anchor) {
   window.addEventListener('resize', drop);
   setTimeout(drop, bad ? 6500 : 3500);
 }
+// for a screen reader alone: what the page shows by itself
+function sayQuietly(text) {
+  var box = document.getElementById('said-quietly');
+  if (!box) {
+    box = document.createElement('div');
+    box.id = 'said-quietly';
+    box.className = 'sr-only';
+    box.setAttribute('role', 'status');
+    document.body.append(box);
+  }
+  // an empty box first: the same words twice are read twice
+  box.textContent = '';
+  setTimeout(function () { box.textContent = text || ''; }, 60);
+}
 function placeNote(note, at, host) {
   var gap = 10, edge = 8;
   // in an open dialog the note stays inside its box: the dialog clips what goes out of it
@@ -436,7 +450,7 @@ function setupRotationRemovals() {
     undo.focus();
   }
 }
-// "Suggest a change" / "Change the map" (lib/map_change.php): the page of the link as a window over this one, the same from the
+// "Suggest a change" / "Map settings" (lib/map_change.php): the page of the link as a window over this one, the same from the
 // page of a map, its preview, the Map archive and the map rotation. The form is sent from here and the window drawn again with
 // the answer; while something is on its way to the game server it is asked for again, two minutes at most
 function setupMapChange() {
@@ -1260,11 +1274,21 @@ function liveSwap(old, next) {
   old.replaceWith(next);
   webchatSetup(next);
   setupRatings(next);
+  // the chat of it, its field or its layout (assets/chat.js)
+  next.dispatchEvent(new CustomEvent('zs-chat-drawn', {bubbles:true}));
   if (to) to.focus({preventScroll:true});
 }
+// Changes the lines of a chat ($change). Its box begins at its end (scrollTop 0, style.css .live-chat-scroll): it follows the
+// new lines while it stands there, and keeps the line somebody reads further up
+function chatKeep(box, change) {
+  const top = box.getBoundingClientRect().top;
+  const seen = Math.abs(box.scrollTop) < 24 ? [] : Array.from(box.querySelectorAll('li')).filter(li => li.getBoundingClientRect().bottom > top).map(li => [li, li.getBoundingClientRect().top]);
+  change();
+  const read = seen.find(([li]) => li.isConnected);
+  box.scrollTop = read ? box.scrollTop + read[0].getBoundingClientRect().top - read[1] : 0;
+}
 // The lines of the chat: the new ones come in, the oldest ones go and the others stay as they are, so a screen reader hears the
-// new ones alone. The box begins at its end (scrollTop 0, style.css): it follows the new lines while it stands there, and
-// keeps the line somebody reads further up
+// new ones alone. An answer only this visitor sees (assets/chat.js) has no key and stays too
 function liveChat(part, next) {
   const box = part.closest('[role=log]'), list = part.querySelector('ol'), lines = Array.from(next.querySelectorAll('li'));
   // a time in a line may show as its seconds (secTipNode): the words are the ones of the server
@@ -1273,7 +1297,8 @@ function liveChat(part, next) {
     copy.querySelectorAll('.sec-tip').forEach(time => time.replaceWith(time.dataset.time));
     return copy.textContent;
   }).join('\n');
-  const known = new Map(Array.from(list.children).map(li => [li.dataset.key, li])), keys = new Set(lines.map(li => li.dataset.key));
+  const own = () => Array.from(list.children).filter(li => li.dataset.key);
+  const known = new Map(own().map(li => [li.dataset.key, li])), keys = new Set(lines.map(li => li.dataset.key));
   const newest = all => all.reduce((n, li) => /^g\d+$/.test(li.dataset.key || '') ? Math.max(n, Number(li.dataset.key.slice(1))) : n, -1);
   // the game counts its lines from the start again: another chat, which comes in without being read
   if (newest(lines) < newest(Array.from(list.children)) || lines.some(li => known.has(li.dataset.key) && words(known.get(li.dataset.key)) !== words(li))) {
@@ -1281,17 +1306,19 @@ function liveChat(part, next) {
     list.replaceChildren(...lines);
     box.scrollTop = 0;
     setTimeout(() => box.removeAttribute('aria-live'), 1000);
-    return;
+  } else {
+    // a folded chat counts them (assets/chat.js)
+    const added = lines.filter(li => !known.has(li.dataset.key)).length;
+    if (added) box.dispatchEvent(new CustomEvent('zs-chat-new', {bubbles:true, detail:added}));
+    chatKeep(box, () => {
+      for (const [key, li] of known) if (!keys.has(key)) li.remove();
+      lines.forEach((li, i) => {
+        const line = known.get(li.dataset.key) || li, there = own()[i] || null;
+        if (line !== there) list.insertBefore(line, there);
+      });
+    });
   }
-  const top = box.getBoundingClientRect().top;
-  const read = Math.abs(box.scrollTop) < 24 ? null : Array.from(list.children).find(li => keys.has(li.dataset.key) && li.getBoundingClientRect().bottom > top);
-  const place = read ? read.getBoundingClientRect().top : 0;
-  for (const [key, li] of known) if (!keys.has(key)) li.remove();
-  lines.forEach((li, i) => {
-    const line = known.get(li.dataset.key) || li, there = list.children[i] || null;
-    if (line !== there) list.insertBefore(line, there);
-  });
-  box.scrollTop = read ? box.scrollTop + read.getBoundingClientRect().top - place : 0;
+  box.dispatchEvent(new CustomEvent('zs-chat-drawn', {bubbles:true}));
 }
 function liveClocks() {
   const two = n => String(n).padStart(2, '0');
@@ -1462,8 +1489,9 @@ document.addEventListener('submit', function (event) {
         // the button of the line after it, else before it (the day of the lines stands between them)
         const all = [...form.querySelectorAll('button[name=line]')], at = all.indexOf(button), next = all[at + 1] || all[at - 1];
         li.remove();
+        // the line is gone, and that says it: a note would point at its neighbour. A screen reader hears it
         if (next) next.focus();
-        toast(j.message, false, next || form.closest('section'));
+        sayQuietly(form.dataset.removed || j.message);
         document.dispatchEvent(new Event('zs-live-refresh'));
       })
       .catch(error => { button.disabled = false; toast(failWords(error), true, button); });

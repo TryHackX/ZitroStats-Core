@@ -220,8 +220,9 @@ end;
 
 { the same for another library on a thread of its own (AntiFake): it waits for the statistics
   instead of taking an older answer, and adds the SteamID after a tab; WithHwid (API 17,
-  ZS_API_Top_Player_Copy2) the computer (HWID) of the account after another tab }
-function TZSEngine.ApiTopPlayerWait(Rank: LongInt; WithHwid: Boolean): AnsiString;
+  ZS_API_Top_Player_Copy2) the computer (HWID) of the account after another tab. Account: Rank is
+  the number of an account instead of its position (API 31, ZS_API_Account_Copy) }
+function TZSEngine.ApiTopPlayerWait(Rank: LongInt; WithHwid, Account: Boolean): AnsiString;
 var
   Idx: LongInt;
 begin
@@ -230,9 +231,12 @@ begin
     Exit;
   EnterCriticalSection(StateLock);
   try
-    if (Rank < 1) or (Rank > DB.Ranks[RANK_POINTS].Count) then
-      Exit;
-    Idx := DB.Ranks[RANK_POINTS].At(Rank);
+    if Account then
+      Idx := DB.IndexOfId(Rank)
+    else if (Rank < 1) or (Rank > DB.Ranks[RANK_POINTS].Count) then
+      Exit
+    else
+      Idx := DB.Ranks[RANK_POINTS].At(Rank);
     if DB.Valid(Idx) then
     begin
       Result := DB.Profiles[Idx]^.ActiveName + #9 + DB.Profiles[Idx]^.ActiveSteam;

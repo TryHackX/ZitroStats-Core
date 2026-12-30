@@ -18,6 +18,7 @@ function t(string $key, ...$args): string { return $key . ($args ? ':' . implode
 function cfg(string $key, $default = null) { return $key === 'climb_maps_require_demo' ? false : $default; }
 function site_icon(string $key): string { return ''; }
 function all_servers_view(): bool { return false; }
+function map_thumb_preview(string $map, string $size = 'xs', ?int $origin = null): string { return ''; }
 function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' => 'climb']]; }
 function has_table(string $t): bool { return true; }
 function has_column(string $t, string $c): bool { return false; }
@@ -67,8 +68,13 @@ foreach (['climb_Done', 'climb_Hard', 'climb_Easy', 'climb_Team', 'climb_Broken'
 same(['climb_Hard', 'climb_Easy', 'climb_New'], $left(77), 'the rotation: a map without a run too, none that left the rotation');
 same(['climb_Done', 'climb_Hard', 'climb_Easy', 'climb_New'], $left(9), 'a new account gets the most played first');
 $page = $html(static fn() => player_climb_todo(1, 77));
-check(str_contains($page, 'climb_todo_n:3') && preg_match('~climb_Hard</a>.*?finish_share 0\.0%.*climb_New</a> <span class="tier t0">not_rated</span></li>~s', $page) === 1,
+check(str_contains($page, 'climb_todo_n:3') && preg_match('~climb_Hard</a>.*?finish_share 0\.0%.*climb_New</a> <span class="tier t0">not_rated</span></span><small class="dim">climb_todo_new</small>~s', $page) === 1,
     'the share of finishes only where somebody tried');
+// more of them than a page shows: every one of them has a page (before, only the first 12 were there)
+for ($i = 1; $i <= 12; $i++) $GLOBALS['rotation']["climb_x$i"] = ["climb_X$i", true];
+$names = static fn(int $page): int => substr_count($html(static function () use ($page): void { $_GET = ['todopage' => (string) $page]; player_climb_todo(1, 77); }), '<li>');
+same([12, 3], [$names(1), $names(2)], 'fifteen maps: a page of 12 and one of 3');
+$_GET = [];
 $GLOBALS['rotation'] = ['climb_done' => ['climb_Done', true]];
 check(str_contains($html(static fn() => player_climb_todo(1, 77)), 'climb_todo_done<'), 'the whole rotation finished');
 $GLOBALS['rotation'] = [];

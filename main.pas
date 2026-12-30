@@ -221,9 +221,9 @@ function ZS_Get_Version(): PChar;
 external {$IFDEF WIN32} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.dll cdecl delayload' {$ELSE} 'ZS_Get_Version@scripts/ZitroStats-Core/zitrostats_dll.so cdecl delayload' {$ENDIF};
 
 const
-  ZS_API_VERSION = 30;
+  ZS_API_VERSION = 31;
   { the release of this script; the library tells its own (ZS_Get_Version) }
-  ZS_SCRIPT_VERSION = '7.29.0';
+  ZS_SCRIPT_VERSION = '7.30.0';
   TEAM_SPAWN_BEGIN = 0;
   TEAM_SPAWN_SET = 1;
   TEAM_SPAWN_PICK = 2;
@@ -288,6 +288,9 @@ const
   ACT_MAPLIST_LOAD = 19;
   { !resflag passed: the flags of Int 1 (bit 0 Alpha's, bit 1 Bravo's) back at their spawn points }
   ACT_FLAG_RESET = 20;
+  { the commands of an admin of the website: the map starts again, a ban of P1 minutes for Text }
+  ACT_RESTART = 21;
+  ACT_BAN = 22;
   { the style of a parachute object: !resflag holds the free object slots below a flag with them for a moment, so
     the new flag gets the old one's slot }
   OBJ_PARACHUTE = 23;
@@ -2089,6 +2092,8 @@ begin
       ClimbGhost(ZS_Action_Int(1), ZS_Action_Int(2), ZS_Action_Int(3), ZS_Action_Int(6), Text)
     else if Kind = ACT_FLAG_RESET then
       ResetFlags(ZS_Action_Int(1), Game.TickCount)
+    else if Kind = ACT_RESTART then
+      Game.Restart()
     else if Kind = ACT_MAPLIST_LOAD then
     begin
       { the library wrote the list (the shuffled one); the check of the list sends it back once loaded. The
@@ -2144,6 +2149,11 @@ begin
               if Text <> '' then
                 Players[Slot].WriteConsole(Text, $FF8C00);
               Players[Slot].Kick(TKickConsole);
+            end;
+          ACT_BAN:
+            begin
+              Players[Slot].WriteConsole('You are banned for ' + IntToStr(ZS_Action_Int(1)) + ' minutes: ' + Text, $FF8C00);
+              Players[Slot].Ban(ZS_Action_Int(1), Text);
             end;
           ACT_MOVE:
             begin

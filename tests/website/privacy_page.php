@@ -4,7 +4,7 @@
 // deletes by. The page is drawn once for each site below, in a process of its own (it remembers its settings).
 declare(strict_types=1);
 require __DIR__ . '/moderation.inc';
-foreach (['login_security', 'captcha', 'mail', 'webchat', 'server_live', 'uploads', 'follows', 'fightlog', 'antifake_public', 'game_settings'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
+foreach (['login_security', 'captcha', 'mail', 'webchat', 'server_live', 'uploads', 'follows', 'fightlog', 'antifake_public', 'game_settings', 'webcmd_words', 'webcmd'] as $lib) require_once ZS_ROOT . '/lib/' . $lib . '.php';
 require ZS_ROOT . '/pages/privacy.php';
 function page_head(string $title, string $nav = '', string $description = ''): void {}
 function page_foot(): void {}
@@ -17,6 +17,8 @@ const SITES = [
         'cmt_maps' => true, 'pm_enabled' => true, 'crep_comments' => true, 'crep_messages' => true, 'follow' => true], 'state' => ['webchat.json' => ['on' => true],
         'mail.json' => ['keep_days' => 45], 'captcha.json' => ['provider' => 'hcaptcha', 'site' => 'a', 'secret' => 'b', 'admin' => false, 'player' => true]],
         'live' => ['{"map":"a","players":[]}', '{"map":"b","players":[],"chat":[]}']],
+    // a server that takes the commands of the game from the chat
+    'commands' => ['tables' => [], 'commands' => true, 'state' => ['webchat.json' => ['on' => true]]],
     // the social parts switched off
     'quiet' => ['tables' => ['zs_web_login_events'], 'settings' => ['fav_enabled' => false, 'lists_enabled' => false, 'fr_enabled' => false, 'cmt_maps' => false, 'cmt_runs' => false,
         'pm_enabled' => false, 'crep_comments' => false, 'follow' => false], 'live' => ['{"map":"\"chat\":[","players":[]}']],
@@ -36,6 +38,17 @@ if (isset($argv[1])) {
     moderation_site('guest', $site['settings'] ?? []);
     $GLOBALS['ZS_LANG'] = $argv[2];
     foreach ($site['state'] ?? [] as $file => $data) write_site_file($file, json_encode($data));
+    if (isset($site['commands'])) {
+        // its exchange with the game
+        $box = sys_get_temp_dir() . '/zs-privacy-' . bin2hex(random_bytes(6));
+        foreach (['', '/inbox', '/commands'] as $folder) mkdir($box . $folder);
+        file_put_contents($box . '/webcmd-zs.json', json_encode(['v' => 1, 'script' => 'zs', 'level' => 1, 'commands' => [['n' => ['top'], 'u' => '!top', 'w' => 'x', 't' => 'top', 'k' => 'p']]]));
+        $GLOBALS['cfg'] += ['rotation_dirs' => [1 => $box]];
+        register_shutdown_function(static function () use ($box): void {
+            unlink($box . '/webcmd-zs.json');
+            foreach (['/inbox', '/commands', ''] as $folder) rmdir($box . $folder);
+        });
+    }
     foreach ($site['tables'] as $table) if (!has_table($table)) db()->exec("CREATE TABLE $table (id INTEGER)");
     if (isset($site['live'])) db()->exec('CREATE TABLE zs_server_live (server_id INTEGER, data TEXT)');
     foreach ($site['live'] ?? [] as $i => $sample) q('INSERT INTO zs_server_live VALUES (?, ?)', [$i + 1, $sample]);
@@ -61,6 +74,8 @@ $antifake = ['AntiFake', 'ip-api.com', 'shorter than three minutes', 'from the a
 $bare = $page('bare');
 $has($bare, ['Statistics of the game servers', 'only the cookies it needs', 'It loads nothing from other websites.', 'contact the administration'],
     array_merge($antifake, ['e-mail', 'Private messages', 'moderation', 'These stay until', 'sign-in leaves', 'hCaptcha', 'lost account', 'without its last number']), 'a bare site');
+
+check(!str_contains($bare, '!top') && str_contains($page('commands'), 'A command you type in the chat (!top, /stats) goes to the game server'), 'the commands typed in the chat, where a server takes them');
 
 $full = $page('full');
 $has($full, ['ratings, favourite maps, lists of maps, comments, friends, followed players', 'came from you', 'only to its two people', 'and the one before it', 'Some forms ask hCaptcha', 'last lines of the public chat'],

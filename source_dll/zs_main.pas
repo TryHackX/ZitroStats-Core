@@ -1508,7 +1508,7 @@ end;
   for the statistics: the account at a position of the ranking (!top) as name, tab, SteamID,
   copied into Buf of Size bytes with the closing zero. The result is the length; 0 = nobody,
   and Buf is then an empty string. }
-function TopPlayerInto(Rank: LongInt; Computer: Boolean; Buf: PChar; Size: LongInt): LongInt;
+function TopPlayerInto(Rank: LongInt; Computer: Boolean; Buf: PChar; Size: LongInt; Account: Boolean = False): LongInt;
 var
   S: AnsiString;
 begin
@@ -1523,7 +1523,7 @@ begin
     EnterCriticalSection(ExtLock);
     try
       if Engine <> nil then
-        S := Engine.ApiTopPlayerWait(Rank, Computer);
+        S := Engine.ApiTopPlayerWait(Rank, Computer, Account);
     finally
       LeaveCriticalSection(ExtLock);
     end;
@@ -1549,6 +1549,14 @@ end;
 function ZS_API_Top_Player_Copy2(Rank: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
 begin
   Result := TopPlayerInto(Rank, True, Buf, Size);
+end;
+
+{ The same text (name, tab, SteamID, tab, HWID) of the account with this number instead of the one
+  at a position (API 31): the website names who asks by it, and another library finds its own
+  account of that player. }
+function ZS_API_Account_Copy(Id: LongInt; Buf: PChar; Size: LongInt): LongInt; cdecl;
+begin
+  Result := TopPlayerInto(Id, True, Buf, Size, True);
 end;
 
 function ZS_API_Get_Server_Peak: LongInt; cdecl;
@@ -1624,6 +1632,7 @@ exports
   ZS_API_Get_Top_Player,
   ZS_API_Top_Player_Copy,
   ZS_API_Top_Player_Copy2,
+  ZS_API_Account_Copy,
   ZS_API_Get_Server_Peak,
   ZS_API_Get_Player_HUD,
   ZS_Frame,

@@ -44,6 +44,8 @@ function AdminLabel(E: TZSEngine; Slot: LongInt): AnsiString;
 begin
   if E.SlotValid(Slot) then
     Result := E.Live[Slot].Name
+  else if E.WebAsk.Running then
+    Result := E.WebAsk.Name + ' (website)'
   else
     Result := 'console';
 end;

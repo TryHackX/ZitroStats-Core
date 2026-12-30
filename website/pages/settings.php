@@ -176,9 +176,14 @@ function menu_settings_card(array $target): void
 function webchat_settings_card(array $target): void
 {
     $w = webchat_settings();
-    $ready = [];
+    $ready = $commands = [];
     foreach (registered_servers() as $id => $server) {
-        if (rotation_dir((int) $id) !== null) $ready[] = $server['name'];
+        if (rotation_dir((int) $id) === null) continue;
+        $ready[] = $server['name'];
+        // how far each script of the game goes (lib/webcmd.php)
+        $levels = [];
+        foreach (webcmd_lists((int) $id) as $script => $list) $levels[] = ($script === 'af' ? 'AntiFake' : 'ZitroStats') . ' - ' . t($list['level'] === 2 ? 'cmd_state_admins' : 'cmd_state_players');
+        $commands[] = '<li><strong>' . h($server['name']) . '</strong>: ' . h($levels ? implode(', ', $levels) : t('cmd_state_none')) . '</li>';
     }
     echo '<section class="card settings-card" id="webchat"><h2>' . site_icon('send') . ' ' . h(t('webchat_title')) . '</h2>'
         . '<p class="dim">' . h(t('webchat_help')) . '</p>'
@@ -190,6 +195,7 @@ function webchat_settings_card(array $target): void
         echo '<label>' . h(t('webchat_' . $key)) . '<input type="number" name="' . $key . '" min="' . $low . '" max="' . $high . '" required value="' . (int) $w[$key] . '"></label>';
     }
     echo '</div><small class="dim">' . h($ready ? t('webchat_servers', implode(', ', $ready)) : t('webchat_no_exchange')) . '</small>'
+        . ($commands ? '<div class="cmd-state"><span>' . h(t('cmd_state')) . '</span><ul class="plain-list">' . implode('', $commands) . '</ul><small class="dim">' . h(t('cmd_state_help')) . '</small></div>' : '')
         . '<div><button class="primary">' . site_icon('save') . ' ' . h(t('settings_save')) . '</button></div></form></section>';
 }
 

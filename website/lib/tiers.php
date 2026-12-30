@@ -24,7 +24,7 @@ function tier_view_on(): bool
 function tier_can_decide(int $tier = 0): bool
 {
     if (is_admin()) return true;
-    return community_ready() && (bool) community_set('mod_tier') && community_role() === 'moderator' && $tier === 0;
+    return mod_may('mod_tier') && $tier === 0;
 }
 
 // the lower median of the votes [1..6 => count]; 0 without votes

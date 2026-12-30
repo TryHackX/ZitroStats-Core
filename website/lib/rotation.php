@@ -246,12 +246,18 @@ function rotation_job_note(array $state,string $href): string
 }
 
 // One change of the rotation of $sid in its log (who, when, what): the admin page and the history show it.
+// who changes the rotation or decides about a package now: an admin by the name, a moderator as "Name (mod)"
+function rotation_who(): string
+{
+    return is_admin() || !community_ready() || community_role()!=='moderator' ? admin_name() : community_actor()[2].' (mod)';
+}
+
 function rotation_log(int $sid,array $entry): void
 {
     $file=site_state_path('rotation-log-'.$sid.'.jsonl');
     try {
-        // the entry may name its own actor (a moderator: "Name (mod)")
-        $line=json_encode(array_merge(['t'=>time(),'who'=>admin_name()],$entry),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
+        // the entry may name its own actor
+        $line=json_encode(array_merge(['t'=>time(),'who'=>rotation_who()],$entry),JSON_UNESCAPED_UNICODE|JSON_UNESCAPED_SLASHES|JSON_THROW_ON_ERROR)."\n";
         $h=fopen($file,'c+b');
         if ($h===false) throw new RuntimeException('cannot open '.basename($file));
         try {

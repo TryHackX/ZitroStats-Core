@@ -74,7 +74,7 @@ function page_api(): void
         $web = webchat_recent(server_id());
         // a line taken off the website goes from the open maps too
         $hidden = live_chat_hidden(server_id());
-        $revision = $r['revision'] . ($web ? '.' . $web[array_key_last($web)]['id'] : '') . ($hidden ? '.h' . substr(sha1(json_encode($hidden)), 0, 8) : '');
+        $revision = $r['revision'] . ($web ? '.' . count($web) . '.' . $web[array_key_last($web)]['id'] : '') . ($hidden ? '.h' . substr(sha1(json_encode($hidden)), 0, 8) : '');
         if (get_str('since',100) === $revision) {
             api_out(200,['live'=>true,'unchanged'=>true,'remaining'=>7-(int)$r['age']]);
         }

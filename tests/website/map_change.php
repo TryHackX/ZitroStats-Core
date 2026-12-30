@@ -1,5 +1,5 @@
 <?php
-// php tests/website/map_change.php: the window "Suggest a change" / "Change the map" (lib/map_change.php). The choices are the same
+// php tests/website/map_change.php: the window "Suggest a change" / "Map settings" (lib/map_change.php). The choices are the same
 // for a map somebody played, one of the rotation nobody played and a file of the maps folder; a player asks (or supports others),
 // whoever may decide does it at once; what waits, was asked or was refused cannot be chosen again; the kinds of a map (coop, nade,
 // normal) are asked for, decided, told and brought in line with the game (lib/requests.php). SQLite in memory.

@@ -84,14 +84,17 @@ function page_fights(): void
     $title = t('fl_list_title');
     page_head($title, 'fights', t('fl_list_lead'));
     echo '<h1>' . site_icon('fights') . h($title) . ' <span class="dim">' . h(server_name()) . '</span></h1><p class="dim data-lead">' . h(t('fl_list_lead')) . '</p>';
-    echo '<form class="filters fl-filters" method="get" action="' . h(base_path() . 'index.php') . '"><input type="hidden" name="s" value="' . $sid
-        . '"><input type="hidden" name="p" value="fights"><label>' . h(t('fl_col_weapon')) . ' <select name="w"><option value="-1">' . h(t('fl_all_weapons')) . '</option>';
+    // the weapon goes at once (assets/app.js data-autosubmit); the kills by teammates are a chip, as the filters of the maps
+    echo '<div class="toolbar"><form class="order-field" method="get" action="' . h(base_path() . 'index.php') . '"><input type="hidden" name="s" value="' . $sid
+        . '"><input type="hidden" name="p" value="fights">' . ($team ? '<input type="hidden" name="team" value="1">' : '') . '<label><span>' . h(t('fl_col_weapon'))
+        . '</span><select name="w" data-autosubmit data-apply="' . h(t('fl_filter')) . '"><option value="-1">' . h(t('fl_all_weapons')) . '</option>';
     foreach (array_keys(FL_WEAPONS) as $w) {
         if ($w === 52) continue;   // the bomblets of a cluster: chosen with the cluster grenade
         echo '<option value="' . $w . '"' . ($w === $weapon ? ' selected' : '') . '>' . h(fl_weapon_choice($w)) . '</option>';
     }
-    echo '</select></label><label class="check"><input type="checkbox" name="team" value="1"' . ($team ? ' checked' : '') . '> ' . h(t('fl_with_team')) . '</label>'
-        . '<button type="submit">' . site_icon('filters') . h(t('fl_filter')) . '</button></form>';
+    echo '</select></label><noscript><button type="submit">' . h(t('fl_filter')) . '</button></noscript></form><div class="filters"><a class="chip' . ($team ? ' on' : '') . '" href="'
+        . h(url(['p' => 'fights', 'w' => $weapon >= 0 ? $weapon : null, 'team' => $team ? null : '1'])) . '" aria-pressed="' . ($team ? 'true' : 'false') . '">' . site_icon('teams') . ' '
+        . h(t('fl_with_team')) . '</a></div></div>';
     echo '<section class="card flush">';
     // nothing to show: an empty log, a part of it with older fights below, or filters (by default the kills by
     // teammates are left out) that fit none of the fights - then with a link that shows them all

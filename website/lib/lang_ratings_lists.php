@@ -319,6 +319,7 @@ return [
     'ml_sort_downloads' => ['Most downloaded', 'Najczęściej pobierane'],
     'ml_sort_views' => ['Most viewed', 'Najczęściej oglądane'],
     'ml_sort_changed' => ['Recently changed', 'Ostatnio zmienione'],
+    'ml_sort_random' => ['Random', 'Losowo'],
     'ml_sort_more' => ['More sorting options', 'Inna kolejność'],
     'ml_min_rating' => ['Minimum rating', 'Minimalna ocena'],
     'ml_min_any' => ['Any rating', 'Każda ocena'],

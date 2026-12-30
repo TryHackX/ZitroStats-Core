@@ -20,7 +20,7 @@ $routes = [
     'climbers' => 'runs.php', 'recent' => 'runs.php', 'players' => 'players.php', 'player' => 'player.php',
     'demo' => 'demo.php', 'search' => 'search.php', 'weapons' => 'weapons.php', 'server' => 'server.php',
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
-    'maptools'=>'maptools.php', 'mapchange'=>'mapchange.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'server.php', 'seasons'=>'seasons.php',
+    'maptools'=>'maptools.php', 'mapchange'=>'mapchange.php', 'webchat'=>'webchat.php', 'webcmd'=>'webcmd.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'server.php', 'seasons'=>'seasons.php',
     // a member's requests of maps, out of the page of notifications
     'requests' => 'my-requests.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',

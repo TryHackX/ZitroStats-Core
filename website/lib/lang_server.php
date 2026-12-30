@@ -103,6 +103,7 @@ return [
 
     // the live map: only the chat
     'live_chat_only' => ['Only the chat (hide the map)', 'Tylko czat (ukryj mapę)'],
+    'live_chat_only_card' => ['Only the chat (hide the map and the players)', 'Tylko czat (ukryj mapę i graczy)'],
 
     // the chat of the website (lib/webchat.php, assets/app.js)
     'webchat_to_game' => ['Also to the game', 'Także do gry'],

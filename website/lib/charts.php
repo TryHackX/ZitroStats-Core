@@ -15,7 +15,8 @@ function activity_chart(array $values, array $labels, string $title, int $decima
 {
     $values = array_values($values);
     if (!$values) return '';
-    $peak = max(1, max(array_map('floatval', $values)));
+    // hours and their parts fill the chart also on a quiet server; whole numbers begin at one
+    $peak = max($decimals > 0 ? 0.1 : 1, max(array_map('floatval', $values)));
     $step = (int) ceil(count($values) / 6);
     $out = '<ol class="activity-bars" aria-label="' . h($title) . '">';
     foreach ($values as $i => $value) {

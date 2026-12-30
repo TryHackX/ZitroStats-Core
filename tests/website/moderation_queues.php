@@ -32,7 +32,7 @@ foreach ([1, 2, 3] as $sid) q("INSERT INTO zs_climb_runs (server_id, run_id, map
 q("INSERT INTO zs_web_content_reports (kind, target_id, author_id, reporter_id, category, snapshot, status, created) VALUES ('comment', 1, 3, 4, 'spam', 'plain one', 'open', 1)");
 
 // the header shows the number at the first look, the pulse keeps it: both ask the same function
-same(['held' => 1, 'requests' => 0, 'creports' => 1, 'runs' => 1, 'comments' => 3], moderation_queues(),
+same(['held' => 1, 'requests' => 0, 'packages' => 0, 'creports' => 1, 'runs' => 1, 'comments' => 3], moderation_queues(),
     'every server counts: not the comment of a server that is gone, nor the runs of one that decides in the game');
 same(6, talk_pulse()['mod'], 'an open page keeps the same number');
 same(6, person_links()['moderate'][2], 'the header shows the same number');

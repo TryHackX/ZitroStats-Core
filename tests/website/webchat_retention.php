@@ -6,6 +6,7 @@
 declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/webchat.php';
+require __DIR__ . '/../../website/lib/webcmd.php';
 
 $pdo = new PDO('sqlite::memory:', null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION, PDO::ATTR_DEFAULT_FETCH_MODE => PDO::FETCH_ASSOC]);
 function q(string $sql, array $args = []): PDOStatement

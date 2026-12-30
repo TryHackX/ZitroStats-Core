@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 // The settings form: [group => [key => kind]]; kind: bool, int, servers, list (a public list of maps) or the name of a list
-// of choices.
+// of choices. What the moderators may do has a card of its own (lib/rights.php).
 function community_form_fields(): array
 {
     return [
@@ -13,23 +13,23 @@ function community_form_fields(): array
         'cm_group_limits'=>['rate_min'=>'int', 'rate_hour'=>'int', 'rate_day'=>'int', 'fav_min'=>'int', 'fav_hour'=>'int', 'net_rate_hour'=>'int', 'net_fav_hour'=>'int'],
         'cm_group_detect'=>['detect'=>'bool', 'detect_action'=>'detect_action', 'detect_short_min'=>'int', 'detect_short_count'=>'int',
             'detect_long_hours'=>'int', 'detect_long_count'=>'int', 'detect_share'=>'int', 'hold_hours'=>'int'],
-        'cm_group_mods'=>['mod_block'=>'bool', 'mod_max_days'=>'int', 'mod_rotation'=>'bool', 'mod_coop'=>'bool', 'mod_runs'=>'bool'],
+
         'cm_group_requests'=>['req_rotation'=>'bool', 'req_unrotate'=>'bool', 'req_coop'=>'bool', 'req_day'=>'int', 'req_open'=>'int', 'notify'=>'bool'],
         'cm_group_lists'=>['lists_enabled'=>'bool', 'lists_max'=>'int', 'list_items_max'=>'int', 'lists_day'=>'int', 'list_pins_max'=>'int', 'list_zip'=>'bool', 'start_list'=>'list'],
         // following players and the ratings of lists and players (lib/social.php); the difficulty (lib/tiers.php)
         'cm_group_social'=>['follow'=>'bool', 'list_rate'=>'bool', 'player_rate_servers'=>'servers', 'player_rate_minutes'=>'int'],
-        'cm_group_tiers'=>['tier_votes'=>'bool', 'mod_tier'=>'bool', 'tier_min_votes'=>'int'],
+        'cm_group_tiers'=>['tier_votes'=>'bool', 'tier_min_votes'=>'int'],
         // lib/richtext.php, comments.php, messages.php, people.php, content_reports.php: always in the form, so a save
         // never turns the switches of a missing group off
         'cm_group_editor'=>['rt_formats'=>'rt_formats', 'rt_default'=>'rt_default', 'rt_preview_min'=>'int'],
-        'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_link_check'=>'bool', 'cmt_mod'=>'bool',
+        'cm_group_comments'=>['cmt_maps'=>'bool', 'cmt_runs'=>'bool', 'cmt_guests_read'=>'bool', 'cmt_votes'=>'bool', 'cmt_premod'=>'bool', 'cmt_link_check'=>'bool',
             'cmt_sort'=>'cmt_sort', 'cmt_max'=>'int', 'cmt_lines'=>'int', 'cmt_links'=>'int', 'cmt_depth'=>'int', 'cmt_per_page'=>'int', 'cmt_edit_min'=>'int',
             'cmt_delete_min'=>'int', 'cmt_hour'=>'int', 'cmt_new_days'=>'int'],
         'cm_group_messages'=>['pm_enabled'=>'bool', 'pm_typing'=>'bool', 'pm_archive_returns'=>'bool', 'pm_who'=>'pm_who', 'pm_live'=>'pm_live',
             'live_seconds'=>'live_seconds', 'pm_max'=>'int', 'pm_links'=>'int', 'pm_day'=>'int', 'pm_new_hour'=>'int', 'pm_new_day'=>'int', 'pm_net_hour'=>'int',
             'pm_trash_days'=>'int'],
         'cm_group_friends'=>['fr_enabled'=>'bool', 'fr_max'=>'int', 'fr_day'=>'int'],
-        'cm_group_reports'=>['crep_comments'=>'bool', 'crep_messages'=>'bool', 'crep_mod_messages'=>'bool', 'crep_hour'=>'int'],
+        'cm_group_reports'=>['crep_comments'=>'bool', 'crep_messages'=>'bool', 'crep_hour'=>'int'],
         // the members' proposals of teleports (lib/tele.php)
         'cm_group_tele'=>['tele_on'=>'bool', 'tele_day'=>'int', 'tele_open'=>'int', 'tele_drafts'=>'int'],
     ];
@@ -58,7 +58,7 @@ function admin_community(): void
                     // the game tells new messages only while the website shows them (lib/member_profiles.php); while they
                     // stay off every save empties what is left of the map, and a failure is said
                     $pmWas = (bool) community_set('pm_enabled');
-                    community_save($values);
+                    community_save($values + community_settings());
                     // the game reads the server's own lists from the database: the chosen one is marked there too
                     if ((int) ($values['start_list'] ?? 0) > 0 && lists_ready() && has_column('zs_web_lists', 'official')) {
                         q('UPDATE zs_web_lists SET official=1 WHERE id=? AND visibility=\'public\'', [(int) $values['start_list']]);
@@ -68,6 +68,10 @@ function admin_community(): void
                     if ($mapped) flash('ok', t('cm_saved'));
                     else flash('warn', t($pmNow ? 'cm_saved_pm_seed' : 'cm_saved_pm_map'));
                     $anchor = '#settings';
+                } elseif ($action === 'rights') {
+                    community_save(mod_rights_posted(isset($_POST['default'])) + community_settings());
+                    flash('ok', t('cm_rights_saved'));
+                    $anchor = '#rights';
                 } elseif ($action === 'grant') {
                     flash('ok', community_grant((int) post_str('sid', 9), post_str('profile', 64)));
                     $anchor = '#moderators';
@@ -149,13 +153,13 @@ function admin_community(): void
         . '<label>' . h(t('list_server')) . '<select name="sid">';
     foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === server_id() ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
     echo '</select></label><label>' . h(t('cm_profile')) . '<input name="profile" required maxlength="64" placeholder="' . h(t('cm_profile_ph')) . '"></label>'
-        . '<button type="submit" class="primary">' . site_icon('add') . h(t('cm_grant')) . '</button></form></section>';
+        . '<button type="submit" class="primary">' . site_icon('add') . h(t('cm_grant')) . '</button></form></section>' . mod_rights_card(url($target));
     // settings: one row per group, what it does at the left and its switches and fields at the right
     $s = community_settings();
     $ranges = community_ranges();
     $choices = community_choices();
     $icons = ['cm_group_fav'=>'heart', 'cm_group_rate'=>'star', 'cm_group_vis'=>'review', 'cm_group_limits'=>'timer', 'cm_group_detect'=>'warning',
-        'cm_group_mods'=>'moderate', 'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
+        'cm_group_requests'=>'notifications', 'cm_group_lists'=>'lists', 'cm_group_social'=>'follow', 'cm_group_tiers'=>'difficulty',
         'cm_group_editor'=>'edit', 'cm_group_comments'=>'comments', 'cm_group_messages'=>'messages', 'cm_group_friends'=>'friends', 'cm_group_reports'=>'report',
         'cm_group_tele'=>'tele'];
     // the messages are off, but the game still has whom to tell of them (an emptying failed)

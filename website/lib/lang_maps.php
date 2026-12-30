@@ -150,6 +150,15 @@ return [
     'allmaps_sort_polysup' => ['Fewest polygons', 'Najmniej polygonów'],
     'allmaps_sort_rated' => ['Best rated', 'Najlepiej oceniane'],
     'allmaps_sort_votes' => ['Most ratings', 'Najwięcej ocen'],
+    'allmaps_sort_random' => ['Random', 'Losowo'],
+    'allmaps_shuffle' => ['Shuffle', 'Losuj'],
+    'allmaps_shuffle_again' => ['Shuffle again', 'Przelosuj'],
+    'allmaps_shuffle_hint' => ['A new random order', 'Nowa losowa kolejność'],
+    // the orders of the map rotation and of a list of maps (lib/util.php order_field)
+    'order_server' => ['As on the server', 'Jak na serwerze'],
+    'order_list' => ['As in the list', 'Jak na liście'],
+    'order_added' => ['Last added', 'Ostatnio dodane'],
+    'order_own' => ['By the columns', 'Według kolumn tabeli'],
     'allmaps_polys' => ['polygons: %s', 'polygony: %s'],
     'allmaps_unmeasured' => ['not measured yet: %s (at the end)', 'jeszcze niezmierzone: %s (na końcu)'],
     'allmaps_clear' => ['Clear the filters', 'Wyczyść filtry'],
@@ -361,7 +370,7 @@ return [
 
     // the window of what can be changed about a map (lib/map_change.php): mc_<choice>, what it means, what follows (mc_how_)
     'mc_suggest' => ['Suggest a change', 'Zaproponuj zmianę'],
-    'mc_change' => ['Change the map', 'Zmień mapę'],
+    'mc_change' => ['Map settings', 'Ustawienia mapy'],
     'mc_loading' => ['Loading…', 'Wczytywanie…'],
     'mc_count' => ['Open requests of the players', 'Otwarte prośby graczy'],
     'mc_out' => ['Not in the rotation', 'Poza rotacją'],

@@ -7,7 +7,7 @@ declare(strict_types=1);
 
 const ALLMAPS_PER_PAGE = [24, 48, 96];
 const ALLMAPS_WHO = ['all', 'members', 'admins'];
-const ALLMAPS_SORTS = ['az', 'za', 'new', 'old', 'big', 'small', 'area', 'areaup', 'polys', 'polysup', 'rated', 'votes'];
+const ALLMAPS_SORTS = ['az', 'za', 'random', 'new', 'old', 'big', 'small', 'area', 'areaup', 'polys', 'polysup', 'rated', 'votes'];
 // the orders by a map's measures (tools/thumbs.php reads them with the pictures) and by its rating
 const ALLMAPS_MEASURE_SORTS = ['area', 'areaup', 'polys', 'polysup'];
 const ALLMAPS_RATING_SORTS = ['rated', 'votes'];
@@ -212,7 +212,7 @@ function allmaps_kinds(array $index): array
 // of statistics or not ($profiles: [lower-case name => name]); sorted by $sort. The orders by measures and
 // ratings take their values from $keys ([position => number]): a map without one comes last, by its name.
 function allmaps_find(array $index, string $q, string $kind, ?array $rotation, string $rot, ?array $profiles, string $rec, string $sort,
-    array $keys = []): array
+    array $keys = [], int $draw = 0): array
 {
     $words = preg_split('/\s+/u', mb_strtolower(trim($q)), -1, PREG_SPLIT_NO_EMPTY) ?: [];
     $out = [];
@@ -229,6 +229,7 @@ function allmaps_find(array $index, string $q, string $kind, ?array $rotation, s
         $out[] = $i;
     }
     if ($sort === 'za') return array_reverse($out);
+    if ($sort === 'random') return draw_order($out, $draw, static fn(int $i): string => (string) $index['names'][$i]);
     if (in_array($sort, ALLMAPS_MEASURE_SORTS, true) || in_array($sort, ALLMAPS_RATING_SORTS, true)) {
         $known = $unknown = [];
         foreach ($out as $i) {

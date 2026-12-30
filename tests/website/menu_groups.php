@@ -287,4 +287,5 @@ foreach (['' => 'short', '{"menu":"full"}' => 'full', '{"menu":"x"}' => 'short',
     $GLOBALS['ZS_MENU'] = null;
     same($kind, @menu_kind(), "the file $file");
 }
+foreach (array_keys(site_pages()) as $page) check(site_icon((string) $page) !== '', "the page $page has its icon in the menu");
 echo "The menus OK\n";

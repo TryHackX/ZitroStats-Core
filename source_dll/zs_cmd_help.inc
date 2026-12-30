@@ -92,6 +92,9 @@ begin
     begin
       if not (CMD_HELP[k].Needs <= Has) then
         Continue;
+      { !zitro on the website: what runs there }
+      if E.WebAsk.Running and not (HelpWebKind(CMD_HELP[k]) in [wkPublic, wkAdmin]) then
+        Continue;
       H := HelpHere(CMD_HELP[k], Has);
       if H.Home <> T then
         Continue;

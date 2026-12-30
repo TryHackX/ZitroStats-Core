@@ -1,7 +1,7 @@
 <?php
 declare(strict_types=1);
 
-// p=mapchange&map=: the window "Suggest a change" / "Change the map" of one map (lib/map_change.php). The script shows it over
+// p=mapchange&map=: the window "Suggest a change" / "Map settings" of one map (lib/map_change.php). The script shows it over
 // the page it was opened from and gets JSON (Accept: application/json): title, html, wait, count and job; a refusal has error.
 // Without the script it is a page of its own. GET with job tells what the game server made of that change.
 function page_mapchange(): void

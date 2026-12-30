@@ -34,6 +34,7 @@ function rotation_policy(int $sid): array
 // the visitor is an admin: every group but "off" lets him send
 function rotation_can_upload(array $policy): bool { return !empty($GLOBALS['guest']) ? false : in_array($policy['group'], ['admins', 'members', 'all'], true); }
 function is_admin(): bool { return empty($GLOBALS['guest']); }
+function mod_may(string $right): bool { return is_admin(); }
 function player_rating_identity(): ?string { return !empty($GLOBALS['guest']) ? null : 'steam:1'; }
 function player_signin_url(): string { return '?p=signin'; }
 function captcha_for(string $form): ?array { return null; }

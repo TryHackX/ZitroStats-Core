@@ -17,6 +17,7 @@ register_shutdown_function(static function (): void {
 function cfg(string $key, $default = null) { return $key === 'rotation_dirs' ? [2 => $GLOBALS['exchange']] : $default; }
 function registered_servers(): array { return [1 => ['name' => 'Climb', 'mode' => 'climb'], 2 => ['name' => 'Fights', 'mode' => 'rscs']]; }
 function all_servers_view(): bool { return false; }
+function mod_may(string $right): bool { return true; }
 function read_json_file(string $path, array $default = [], int $depth = 64): array { return is_file($path) ? (json_decode((string) file_get_contents($path), true) ?? $default) : $default; }
 function site_icon(string $k): string { return ''; }
 require __DIR__ . '/../../website/lib/util.php';

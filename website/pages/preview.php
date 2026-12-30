@@ -151,7 +151,7 @@ function page_preview(): void
     $sources = null;
     if ($private) {
         $id = get_str('review',32);
-        if (!is_admin() || !$dir || !preg_match('/^[a-f0-9]{32}$/D',$id)) { http_response_code(404); return; }
+        if (!mod_may('mod_packs') || !$dir || !preg_match('/^[a-f0-9]{32}$/D',$id)) { http_response_code(404); return; }
         $review = json_decode((string)@file_get_contents($dir.'/reviews/'.$id.'.json'),true);
         $maps = array_column($review['maps'] ?? [],null,'name');
         if (!isset($maps[$map]) || ($review['id'] ?? '') !== $id) { http_response_code(404); return; }

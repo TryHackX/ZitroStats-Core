@@ -6,6 +6,7 @@ declare(strict_types=1);
 require __DIR__ . '/moderation.inc';
 foreach (['assets', 'thumb', 'pms', 'zipstream', 'allmaps', 'list_names'] as $lib) require ZS_ROOT . '/lib/' . $lib . '.php';
 require ZS_ROOT . '/pages/lists.php';
+function page_title(string $h1, string $tools = ''): string { return $h1 . $tools; }
 function page_head(string $title, string $active = '', string $description = ''): void {}
 function page_foot(): void {}
 function page_error(int $code, string $text): void { echo "error $code"; }

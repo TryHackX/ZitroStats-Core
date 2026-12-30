@@ -1678,8 +1678,7 @@ begin
   if not E.DB.Valid(Idx) then
   begin
     if not ByRank and (Slot < 1) and (Who = '') then
-      Out(E, Slot, 'The console has no statistics of its own: name a player, e.g. !allweaponsby ' + Metrics +
-        ' <player>.', CLR_WARN)
+      Out(E, Slot, NoOwnText(E, '!allweaponsby ' + Metrics + ' <player>'), CLR_WARN)
     else
     begin
       NotFound(E, Slot);
@@ -1782,7 +1781,7 @@ begin
   if not E.DB.Valid(Idx) then
   begin
     if (Slot < 1) and (Tail = '') then
-      Out(E, Slot, 'The console has no statistics of its own: name a player, e.g. !wep ' + Trim(Rest) + ' <player>.', CLR_WARN)
+      Out(E, Slot, NoOwnText(E, '!wep ' + Trim(Rest) + ' <player>'), CLR_WARN)
     else
     begin
       NotFound(E, Slot);

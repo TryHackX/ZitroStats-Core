@@ -83,7 +83,8 @@ function live_chat_merge(array $chat, array $web): array
 {
     if (!$web) return $chat;
     foreach ($web as $w) {
-        $chat[] = ['id' => $w['id'], 't' => $w['at'], 'name' => mb_substr($w['name'], 0, 32), 'text' => $w['text'], 'spec' => false, 'web' => true, 'site' => true];
+        $chat[] = ['id' => $w['id'], 't' => $w['at'], 'name' => mb_substr($w['name'], 0, 32), 'text' => $w['text'], 'spec' => false, 'web' => true, 'site' => true]
+            + (empty($w['cmd']) ? [] : ['cmd' => true]);
     }
     usort($chat, static fn(array $a, array $b): int => [$a['t'], isset($a['id']) ? 1 : 0, $a['n'] ?? $a['id']] <=> [$b['t'], isset($b['id']) ? 1 : 0, $b['n'] ?? $b['id']]);
     return array_slice($chat, -50);
@@ -144,25 +145,50 @@ function live_chat_html(array $lines, string $remove = '', ?int $sid = null): st
             $day = date('Y-m-d', $l['t']);
             $html .= '<li class="chat-day" data-key="d' . $day . '">' . h(live_chat_day($l['t'])) . '</li>';
         }
-        $html .= '<li data-key="' . $key . '"'
-            . (!empty($l['web']) ? ' class="from-web' . ($site ? ' web-only' : '') . '"' : '') . (isset($l['wid']) ? ' data-wid="' . h($l['wid']) . '"' : '') . '>'
-            . ($l['t'] > 0 ? live_time($l['t'], 'H:i', '') . ' ' : '') . '<span class="who">' . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
+        // a command of the game typed for everybody: its answer opens from the line (lib/webcmd.php, assets/chat.js)
+        $command = $site && !empty($l['cmd']);
+        $html .= '<li data-key="' . $key . '"' . ($command ? ' data-cmd="' . (int) $l['id'] . '"' : '')
+            . (!empty($l['web']) ? ' class="from-web' . ($site ? ' web-only' : '') . ($command ? ' cmd-line' : '') . '"' : '') . (isset($l['wid']) ? ' data-wid="' . h($l['wid']) . '"' : '') . '>'
+            . ($l['t'] > 0 ? live_time($l['t'], 'H:i:s', '') . ' ' : '') . '<span class="who">' . (!empty($l['web']) ? '<span class="badge info chat-web">' . h(t('webchat_badge')) . '</span> ' : '')
             . (isset($l['pid']) ? '<a href="' . h(url(['p' => 'player', 's' => $sid, 'id' => $l['pid']])) . '">' . h($l['name']) . '</a>' : h($l['name']))
             . ($l['spec'] ? ' <small class="dim">(' . h(t('live_chat_spec')) . ')</small>' : '')
-            . ($site ? ' <small class="dim">(' . h(t('webchat_site_mark')) . ')</small>' : '')
-            . '</span> <span class="what">' . h($l['text']) . '</span>' . ($remove === '' ? '' : ' <button type="submit" class="chat-hide" name="line" value="' . $key . (isset($l['id']) ? '' : '.' . $l['t'])
+            . ($site && !$command ? ' <small class="dim">(' . h(t('webchat_site_mark')) . ')</small>' : '')
+            . '</span> <span class="what">' . ($command ? '<code class="cmd-text">' . h($l['text']) . '</code> <a class="cmd-open" href="'
+                . h(url(['p' => 'webcmd', 's' => $sid, 'line' => (int) $l['id']])) . '">' . site_icon('command') . h(t('cmd_answer')) . '</a>' : h($l['text'])) . '</span>' . ($remove === '' ? '' : ' <button type="submit" class="chat-hide" name="line" value="' . $key . (isset($l['id']) ? '' : '.' . $l['t'])
                 . '" title="' . h($remove) . '" aria-label="' . h($remove . ': ' . $l['name']) . '">' . site_icon('reject') . '</button>') . '</li>';
     }
-    return '<ol class="live-chat-lines">' . ($html !== '' ? $html : '<li class="live-chat-empty dim">' . h(t('live_chat_empty')) . '</li>') . '</ol>';
+    return '<ol class="live-chat-lines">' . ($html !== '' ? $html : '<li class="live-chat-empty dim" data-key="empty">' . h(t('live_chat_empty')) . '</li>') . '</ol>';
+}
+
+// The panel of a chat, the same beside the live map and in the card of a server: its head with the button that leaves only the
+// chat and the one that folds it, the lines in a box that begins at its end, the field under them. $around: what "only the
+// chat" hides, in words. live_chat_handle() before it gives its width (both: assets/chat.js); the element around them has
+// data-chat-layout
+function live_chat_panel(int $sid, string $lines, string $form, string $around, string $heading = 'h2', bool $shown = true): string
+{
+    page_script('chat.js', 'webcmd_texts');
+    $tool = static fn(string $class, string $state, string $words, string $icon, string $more = ''): string => '<button type="button" class="' . $class . '" ' . $state
+        . ' aria-label="' . h($words) . '" title="' . h($words) . '">' . site_icon($icon) . $more . '</button>';
+    return '<aside class="live-chat-panel" data-live-chat data-sid="' . $sid . '" data-server="' . h((string) (registered_servers()[$sid]['name'] ?? '')) . '" data-zone="' . h(date_default_timezone_get())
+        . '" data-hide="' . h(t('live_chat_hide')) . '" data-show="' . h(t('live_chat_show')) . '" data-cmd-url="' . h(url(['p' => 'webcmd', 's' => $sid])) . '" data-cmd-answer="' . h(t('cmd_answer'))
+        . '" aria-label="' . h(t('live_chat')) . '"' . ($shown ? '' : ' hidden') . '><div class="live-chat-head"><' . $heading . '>' . site_icon('chat') . h(t('live_chat')) . '</' . $heading . '>'
+        . $tool('live-chat-only', 'aria-pressed="false"', $around, 'chat_only') . $tool('live-chat-fold', 'aria-expanded="true"', t('live_chat_hide'), 'chat_hide', '<span class="live-chat-unread" hidden></span>')
+        . '</div><div class="live-chat-scroll" role="log" tabindex="0" aria-label="' . h(t('live_chat')) . '">' . $lines . '</div>' . $form . '</aside>';
+}
+
+// the handle between the chat and what stands beside it
+function live_chat_handle(): string
+{
+    return '<div class="live-chat-resizer" role="separator" aria-orientation="vertical" tabindex="0" aria-label="' . h(t('live_chat_width')) . '" title="' . h(t('live_chat_width')) . '"></div>';
 }
 
 // The form around the lines of the live chat for those who may take one off the website: its buttons stand at the lines (here
 // and in assets/live-map.js); nothing around them for everybody else
 function live_chat_form(int $sid, string $list): string
 {
-    if (!community_can_moderate()) return $list;
+    if (!mod_may('mod_chat')) return $list;
     return '<form class="chat-hide-form" method="post" action="' . h(url(['s'=>$sid, 'p'=>'moderate'])) . '" data-question="' . h(t('chat_remove_q')) . '" data-remove="' . h(t('chat_remove'))
-        . '" data-error="' . h(t('failed')) . '">' . csrf_field() . '<input type="hidden" name="op" value="chat_hide"><input type="hidden" name="back" value="' . h(community_here()) . '">' . $list . '</form>';
+        . '" data-removed="' . h(t('chat_removed')) . '" data-error="' . h(t('failed')) . '">' . csrf_field() . '<input type="hidden" name="op" value="chat_hide"><input type="hidden" name="back" value="' . h(community_here()) . '">' . $list . '</form>';
 }
 
 // one of the servers sends its public chat ([MySQL] WebLiveChat): its last sample has it
@@ -293,8 +319,9 @@ function server_live_card(int $sid, string $at = 'home'): string
     $climb = $server['mode'] === 'climb' || $map !== null;
     $html .= '<p class="sl-note"' . $off . '>' . site_icon('clock') . h(t('live_stale_note')) . '</p>' . live_facts_html($sid, $live, $climb, $on) . server_join_html($sid);
     if ($at === 'head') return $html . '</section>';
-    return $html . '<div class="sl-body">' . live_map_html($sid, $live, $server['mode'] === 'climb', $climb && climb_ready() ? $map ?? [] : null, $at, $on) . live_players_html($sid, $live, $on, $off)
-        . live_chat_section($sid, $live['chat']) . '</div></section>';
+    $chat = live_chat_section($sid, $live['chat']);
+    return $html . '<div class="sl-body' . ($live['chat'] === null ? '' : ' has-chat') . '" data-chat-layout="card">' . live_map_html($sid, $live, $server['mode'] === 'climb', $climb && climb_ready() ? $map ?? [] : null, $at, $on) . live_players_html($sid, $live, $on, $off)
+        . $chat . '</div></section>';
 }
 
 // The facts of the server, each only when the sample has it
@@ -428,10 +455,9 @@ function live_chat_section(int $sid, ?array $chat): string
 {
     // a server that sends no chat: whoever can switch it on reads how
     if ($chat === null) return is_admin() ? '<p class="note info small sl-nochat">' . site_icon('chat') . '<span>' . h(t('live_chat_off')) . '</span></p>' : '';
-    $lines = live_chat_form($sid, live_chat_html(live_chat_people($sid, live_chat_merge($chat, webchat_recent($sid))), community_can_moderate() ? t('chat_remove') : '', $sid));
+    $lines = live_chat_form($sid, live_chat_html(live_chat_people($sid, live_chat_merge($chat, webchat_recent($sid))), mod_may('mod_chat') ? t('chat_remove') : '', $sid));
     $form = webchat_form($sid);
-    return '<section class="sl-chat" aria-label="' . h(t('live_chat')) . '"><h3>' . site_icon('chat') . h(t('live_chat')) . '</h3><div class="sl-lines" role="log" tabindex="0" aria-label="' . h(t('live_chat')) . '">'
-        . live_part('chat', $lines, $lines) . '</div>' . live_part('form', $form, $form) . '</section>';
+    return live_chat_handle() . live_chat_panel($sid, live_part('chat', $lines, $lines), live_part('form', $form, $form), t('live_chat_only_card'), 'h3');
 }
 
 function player_presence(int $origin, int $id, array $scope = []): string

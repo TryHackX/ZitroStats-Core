@@ -526,6 +526,30 @@ type
     Deferred: LongWord;
   end;
 
+  { a command typed on the website (zs_engine_webcmd.inc) while it runs: its lines are collected here }
+  TWebAsk = record
+    Running: Boolean;
+    Thread: TThreadID;             { only the lines this thread says belong to it }
+    Admin: Boolean;
+    Name: AnsiString;              { who: for audit.log }
+    Viewer: LongInt;               { the account of the one who asks: its index, -1 = none }
+    State: TSlotExtra;             { their last list, for /zs_next }
+    Listed: Boolean;               { this command showed a list }
+    Lines: array of record
+      Text: AnsiString;
+      Color: LongInt;
+    end;
+    Cut: Boolean;                  { there were more lines than an answer has }
+    Who: array of LongInt;         { the ids of the accounts the command named }
+  end;
+  { the last list of somebody on the website }
+  TWebPerson = record
+    Key: AnsiString;
+    Used: Int64;
+    Query: AnsiString;
+    Kind, Page, Pages: LongInt;
+  end;
+
   TZSEngine = class(TIdentityHost)
   private
     FThread: TEngineThread;
@@ -663,6 +687,11 @@ type
       and the number of the next one (the website shows a line once by its number) }
     FWebChat: array of record Line: AnsiString; At: Int64; end;
     FWebChatSeq: Int64;
+    { [MySQL] WebCommands: the last lists of the visitors, webcmd.json as it was written last ('-' = there is none), when
+      the files are looked for again }
+    FWebPeople: array of TWebPerson;
+    FWebList: AnsiString;
+    FWebCmdNext, FWebListNext: Int64;
     FPlaces: LongInt;                  { Game.MaxPlayers, 0 = not known yet }
     FClimbAdvanceTick, FClimbMapTick: LongInt;
     { who may take that map change back with R: the only player, 0 = nobody }
@@ -1204,6 +1233,7 @@ type
       Failed: Boolean;
     end;
 
+    WebAsk: TWebAsk;                { the command of the website that runs }
     HeavyWindowMs: Int64;           { server-wide limit of lists that go through every account }
     HeavyInWindow: LongInt;
     { engine thread timing, shown by /zs_perf }
@@ -1313,6 +1343,14 @@ type
     procedure WebChatSay(const Name, Text: AnsiString; const Wid: AnsiString = '');
     procedure WebChatRestore(const Data: AnsiString);
     procedure PollWebChat;
+    { the commands typed on the website: zs_engine_webcmd.inc }
+    procedure WebLine(const Text: AnsiString; Color: LongInt);
+    procedure WebNamed(Idx: LongInt);
+    procedure WebPerson(const Key: AnsiString; Keep: Boolean);
+    function WebServerCommand(const Cmd: AnsiString; const W: TStringArray): Boolean;
+    function WebRun(const Raw: AnsiString): AnsiString;
+    procedure WebListWrite;
+    procedure PollWebCommands(NowMs: Int64);
     function PublicLiveJsonPart(Detail, Chat: LongInt): AnsiString;
     function TierName(Index: LongInt): AnsiString;
     function PlainTierName(Index: LongInt): AnsiString;
@@ -1327,7 +1365,7 @@ type
     function ApiPlayerRank(Slot: LongInt): LongInt;
     function ApiPlayerName(Slot: LongInt): AnsiString;
     function ApiTopPlayer(Rank: LongInt): AnsiString;
-    function ApiTopPlayerWait(Rank: LongInt; WithHwid: Boolean = False): AnsiString;
+    function ApiTopPlayerWait(Rank: LongInt; WithHwid: Boolean = False; Account: Boolean = False): AnsiString;
     function ApiProfileCount: LongInt;
     function ApiServerPeak: LongInt;
     function ApiPlayerHud(Slot: LongInt): Boolean;
@@ -1589,7 +1627,7 @@ var
 implementation
 
 uses
-  base64, zs_commands, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints,
+  base64, zs_commands, zs_help, zs_export, zs_crash, zs_mysql, zs_sqldb, zs_matrix, zs_bridge, zs_mem, zs_demo, zs_fixpoints,
   zs_setedit, zs_inbox;
 
 { the name of an operation (zs_engine_admin.inc): in the backup's file name, audit.log and the website }
@@ -2362,7 +2400,9 @@ end;
 
 procedure TZSEngine.Say(Slot: LongInt; const Text: AnsiString; Color: LongInt);
 begin
-  if Slot <= 0 then
+  if (Slot <= 0) and WebAsk.Running and (WebAsk.Thread = GetCurrentThreadId) then
+    WebLine(Text, Color)
+  else if Slot <= 0 then
     WriteServer(Text)
   else if SlotValid(Slot) and Live[Slot].Human then
     EmitAction(NewAction(ACT_CONSOLE, Slot, Color, Text));
@@ -2872,6 +2912,7 @@ end;
 {$I zs_engine_balance_cmd.inc}
 {$I zs_engine_balance_view.inc}
 {$I zs_engine_webfiles.inc}
+{$I zs_engine_webcmd.inc}
 {$I zs_engine_mapvote.inc}
 {$I zs_engine_climb.inc}
 {$I zs_engine_climb_runs.inc}

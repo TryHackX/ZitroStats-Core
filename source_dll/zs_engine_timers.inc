@@ -40,6 +40,12 @@ begin
       ReportError('timers (results)', Ex);
   end;
   try
+    PollWebCommands(NowMs);
+  except
+    on Ex: Exception do
+      ReportError('timers (website commands)', Ex);
+  end;
+  try
     MapVoteTimers(NowMs);
   except
     on Ex: Exception do

@@ -128,6 +128,11 @@ procedure CmdBalanceInfo(E: TZSEngine; Slot: LongInt);
   player or the text fits several }
 function ResolvePlayerSlot(E: TZSEngine; const Text: AnsiString; out Why: AnsiString): LongInt;
 function TeamFromText(const Text: AnsiString): LongInt;
+{ the commands of the website (zs_cmd_web.inc) }
+function BareCommand(const Word: AnsiString): AnsiString;
+function WebListsFree(E: TZSEngine): Boolean;
+function WebCommandsJson(E: TZSEngine): AnsiString;
+procedure CmdWebPlayers(E: TZSEngine);
 
 implementation
 
@@ -358,10 +363,7 @@ end;
 
 procedure Out(E: TZSEngine; Slot: LongInt; const Text: AnsiString; Color: LongInt);
 begin
-  if Slot <= 0 then
-    E.WriteServer(Text)
-  else
-    E.Say(Slot, Text, Color);
+  E.Say(Slot, Text, Color);
 end;
 
 function Frame(const Title: AnsiString; Width: LongInt; Ch: AnsiChar): AnsiString;
@@ -713,6 +715,9 @@ function StateOf(E: TZSEngine; Slot: LongInt): PSlotExtra;
 begin
   if (Slot >= 1) and (Slot <= MAX_PLAYERS) then
     Result := @E.Extra[Slot]
+  { a visitor of the website: their own list, put here before the command (TZSEngine.WebRun) }
+  else if E.WebAsk.Running then
+    Result := @E.WebAsk.State
   else
     Result := @ConsoleState;
 end;
@@ -726,12 +731,15 @@ begin
   St^.LastQuery := Query;
   St^.Page := Page;
   St^.Pages := Pages;
+  E.WebAsk.Listed := True;
 end;
 
 function ViewerIndex(E: TZSEngine; Slot: LongInt): LongInt;
 begin
   if (Slot >= 1) and (Slot <= MAX_PLAYERS) then
     Result := E.Identity.ProfileIndex(Slot)
+  else if E.WebAsk.Running then
+    Result := E.WebAsk.Viewer
   else
     Result := -1;
 end;
@@ -777,13 +785,19 @@ var
   Limit: LongInt;
 begin
   Result := True;
-  if (Slot < 1) or (Slot > MAX_PLAYERS) then
+  if ((Slot < 1) or (Slot > MAX_PLAYERS)) and not E.WebAsk.Running then
     Exit;
   NowMs := MonoMs;
   if NowMs - E.HeavyWindowMs >= 1000 then
   begin
     E.HeavyWindowMs := NowMs;
     E.HeavyInWindow := 0;
+  end;
+  { a command of the website had its turn before it ran (WebListsFree): it counts and is not refused }
+  if E.WebAsk.Running then
+  begin
+    Inc(E.HeavyInWindow);
+    Exit;
   end;
   Limit := HEAVY_PER_SECOND;
   if CallerAdmin then
@@ -803,7 +817,7 @@ var
 begin
   Result := True;
   if (Slot < 1) or (Slot > MAX_PLAYERS) then
-    Exit;
+    Exit(HeavyBudget(E, Slot));
   NowMs := MonoMs;
   if not Admin and (E.Cfg.HeavyCooldownSeconds > 0) and (NowMs < E.Extra[Slot].HeavyUntilMs) then
   begin
@@ -827,7 +841,7 @@ var
 begin
   Result := True;
   if (Slot < 1) or (Slot > MAX_PLAYERS) then
-    Exit;
+    Exit(HeavyBudget(E, Slot));
   NowMs := MonoMs;
   Wait := not CallerAdmin and not SearchPaid and (E.Cfg.SearchCooldownSeconds > 0);
   if Wait and (NowMs < E.Extra[Slot].SearchUntilMs) then
@@ -958,7 +972,7 @@ end;
   through every account waits for the player's turn (SearchAllowed) and counts toward the
   server-wide list limit for a player (Slot > 0); a player on the server is found without it, and
   a text no account had a moment ago is not looked for again. }
-function FindProfileText(E: TZSEngine; const Arg: AnsiString; Slot: LongInt = 0): LongInt;
+function FindProfileNamed(E: TZSEngine; const Arg: AnsiString; Slot: LongInt): LongInt;
 var
   C: TIntArray;
   k, S, R, BestKind, BestLen, BestR: LongInt;
@@ -1019,6 +1033,22 @@ begin
     RememberNotFound(E, Low);
 end;
 
+{ ... and the website hears whom a command named: a player may hide things there }
+function FindProfileText(E: TZSEngine; const Arg: AnsiString; Slot: LongInt = 0): LongInt;
+begin
+  Result := FindProfileNamed(E, Arg, Slot);
+  E.WebNamed(Result);
+end;
+
+{ what a caller without an account reads who named no player: the console, or a visitor of the website }
+function NoOwnText(E: TZSEngine; const Example: AnsiString): AnsiString;
+begin
+  if E.WebAsk.Running then
+    Result := 'You have no account on this server: name a player, e.g. ' + Example + '.'
+  else
+    Result := 'The console has no statistics of its own: name a player, e.g. ' + Example + '.';
+end;
+
 { the server slot of a player on the server, for the session commands: the closest name among
   the players there, or the slot of the account Arg names (#id, a name); 0 = none }
 function SessionSlotOf(E: TZSEngine; Slot: LongInt; const Arg: AnsiString): LongInt;
@@ -1064,10 +1094,11 @@ begin
   if Trim(Arg) = '' then
   begin
     Result := ViewerIndex(E, Slot);
+    E.WebNamed(Result);
     if not E.DB.Valid(Result) then
     begin
       if Slot <= 0 then
-        OwnRefusal := 'The console has no statistics of its own: name a player, e.g. !stats <player>.'
+        OwnRefusal := NoOwnText(E, '!stats <player>')
       else if E.Identity.IsPending(Slot) then
         OwnRefusal := 'Your account is still being identified - try again in a moment.';
     end;
@@ -1296,6 +1327,7 @@ begin
     Result := ProfileIndexAtRank(E, Slot, Arg)
   else
     Result := IndexAtRank(E, Arg);
+  E.WebNamed(Result);
 end;
 
 { the places of the ranking the lists show; this server's ranking knows its size, so only the
@@ -1704,6 +1736,7 @@ end;
 {$I zs_cmd_balance.inc}
 {$I zs_cmd_climb.inc}
 {$I zs_cmd_help.inc}
+{$I zs_cmd_web.inc}
 
 { ---------------- paging ---------------- }
 

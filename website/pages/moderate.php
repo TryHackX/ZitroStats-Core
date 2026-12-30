@@ -19,37 +19,18 @@ function page_moderate(): void
         page_error(403, t('mod_denied'));
         return;
     }
+    // the packages of the players' maps: the page of the panel in the frame of the moderation
+    if (get_str('t', 8) === 'packages' && !is_admin() && mod_may('mod_packs')) {
+        require_once __DIR__ . '/maplist.php';
+        rotation_admin(true);
+        return;
+    }
     if (($_SERVER['REQUEST_METHOD'] ?? '') === 'POST') moderate_post();
-    $actor = community_actor();
-    $now = time();
-    [$blockedSql, $blockedArgs] = moderate_blocked_sql('');
-    $counts = row("SELECT (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held') AS held,
-        (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
-        (SELECT COUNT(*) FROM zs_web_members WHERE $blockedSql) AS blocked", $blockedArgs);
-    if (requests_ready()) requests_sync();
-    // ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
-    // (its tab comes first while it holds anything)
-    $tabs = ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
-        + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
-        + (reports_kinds_seen() ? ['creports'=>[t('mod_tab_creports'), reports_open_count()]] : [])
-        + (lists_ready() ? ['lists'=>[t('mod_tab_lists'), null]] : [])
-        + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), run_mod_count()]] : [])
-        + (comments_moderator() && (comments_on('map') || comments_on('run') || val('SELECT 1 FROM zs_web_comments LIMIT 1'))
-            ? ['comments'=>[t('mod_tab_comments'), reports_comments_count()]] : [])
-        + (webchat_moderated() ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
-        + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
-    // one icon a tab in the menu
-    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'inbox', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comment', 'chat'=>'chat',
-        'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
+    $tabs = moderate_tabs();
     $tab = get_str('t', 8);
-    if ($tab !== 'member' && !isset($tabs[$tab])) $tab = (int) $counts['held'] > 0 ? 'held' : 'recent';
-    page_head(t('mod_title'), 'moderate');
-    moderate_menu($tabs, $icons, $tab);
-    echo '<h1>' . site_icon('moderate') . h(t('mod_title')) . '</h1>';
-    echo '<p class="dim small">' . h($actor[0] === 'admin' ? t('mod_as_admin', $actor[2]) : t('mod_as_mod', $actor[2]));
-    if ($actor[0] === 'admin') echo ' · <a href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>'community'])) . '">' . h(t('community_title')) . '</a>';
-    // how the ratings work, over the two tabs of the ratings only
-    echo '</p>' . ($tab === 'recent' || $tab === 'held' ? moderate_free_note() : '');
+    if ($tab !== 'member' && !isset($tabs[$tab])) $tab = $tabs['held'][1] > 0 ? 'held' : 'recent';
+    $actor = moderate_open($tabs, $tab);
+    if ($tab === 'recent' || $tab === 'held') echo moderate_free_note();
     if ($tab === 'held') moderate_held($actor);
     elseif ($tab === 'requests') moderate_requests();
     elseif ($tab === 'creports') reports_moderate_tab($actor);
@@ -63,6 +44,46 @@ function page_moderate(): void
     elseif ($tab === 'log') moderate_log($actor);
     else moderate_member($actor);
     page_foot();
+}
+
+// The tabs the visitor may open: [tab => [its words, how many wait there (null: not counted)]]
+function moderate_tabs(): array
+{
+    $now = time();
+    [$blockedSql, $blockedArgs] = moderate_blocked_sql('');
+    $counts = row("SELECT (SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held') AS held,
+        (SELECT COUNT(*) FROM zs_web_members WHERE flagged_at>0) AS flagged,
+        (SELECT COUNT(*) FROM zs_web_members WHERE $blockedSql) AS blocked", $blockedArgs);
+    if (requests_ready()) requests_sync();
+    // ratings count at once, so the page opens on the latest ones; only a suspicious series waits for a decision
+    // (its tab comes first while it holds anything)
+    return ['recent'=>[t('mod_tab_recent'), null], 'held'=>[t('mod_tab_held'), (int) $counts['held']]]
+        + (requests_ready() ? ['requests'=>[t('mod_tab_requests'), requests_open_count()]] : [])
+        // an admin has them in the panel
+        + (!is_admin() && mod_may('mod_packs') ? ['packages'=>[t('mod_tab_packages'), array_sum(packages_waiting())]] : [])
+        + (reports_kinds_seen() ? ['creports'=>[t('mod_tab_creports'), reports_open_count()]] : [])
+        + (lists_ready() && mod_may('mod_lists') ? ['lists'=>[t('mod_tab_lists'), null]] : [])
+        + (run_mod_on() ? ['runs'=>[t('mod_tab_runs'), run_mod_count()]] : [])
+        + (comments_moderator() && (comments_on('map') || comments_on('run') || val('SELECT 1 FROM zs_web_comments LIMIT 1'))
+            ? ['comments'=>[t('mod_tab_comments'), reports_comments_count()]] : [])
+        + (webchat_moderated() && mod_may('mod_chat') ? ['chat'=>[t('mod_tab_chat'), (int) val('SELECT COUNT(*) FROM zs_web_members WHERE chat_until>?', [$now])]] : [])
+        + ['flagged'=>[t('mod_tab_flagged'), (int) $counts['flagged']], 'blocks'=>[t('mod_tab_blocks'), (int) $counts['blocked']], 'log'=>[t('mod_tab_log'), null]];
+}
+
+// The head of the page with the menu, and who acts here (returned as community_actor has it)
+function moderate_open(array $tabs, string $tab): array
+{
+    $actor = community_actor();
+    // one icon a tab in the menu
+    $icons = ['recent'=>'star', 'held'=>'warning', 'requests'=>'inbox', 'packages'=>'upload', 'creports'=>'report', 'lists'=>'lists', 'runs'=>'recent', 'comments'=>'comment', 'chat'=>'chat',
+        'flagged'=>'flagged', 'blocks'=>'ban', 'log'=>'history'];
+    page_head(t('mod_title'), 'moderate');
+    moderate_menu($tabs, $icons, $tab);
+    echo '<h1>' . site_icon('moderate') . h(t('mod_title')) . '</h1>';
+    echo '<p class="dim small">' . h($actor[0] === 'admin' ? t('mod_as_admin', $actor[2]) : t('mod_as_mod', $actor[2]));
+    if ($actor[0] === 'admin') echo ' · <a href="' . h(url(['s'=>server_id(), 'p'=>'admin', 'a'=>'community'])) . '">' . h(t('community_title')) . '</a>';
+    echo '</p>';
+    return $actor;
 }
 
 // the tabs as the panel's menu (lib/menu.php admin_tabs): a column of groups at the left of the page, a list
@@ -82,7 +103,7 @@ function moderate_menu(array $tabs, array $icons, string $on): void
         echo '<div class="admin-side-group"><span class="admin-side-label">' . h(t('mod_group_' . $group)) . '</span>';
         foreach ($keys as $k) {
             [$label, $count] = $tabs[$k];
-            $warn = in_array($k, ['held', 'requests', 'runs', 'creports', 'comments'], true);
+            $warn = in_array($k, ['held', 'requests', 'packages', 'runs', 'creports', 'comments'], true);
             echo '<a class="admin-side-link' . ($k === $on ? ' on' : '') . '"' . ($k === $on ? ' aria-current="page"' : '') . ' href="' . h(moderate_url(['t'=>$k])) . '">'
                 . site_icon($icons[$k]) . '<span class="admin-side-text">' . h($label) . '</span>'
                 . ($count !== null && $count > 0 ? '<span class="tab-count' . ($warn ? ' warn' : '') . '">' . $count . '</span>' : '') . '</a>';
@@ -199,6 +220,7 @@ function moderate_chat_remove(array $actor, array $subject, int $id): string
 // the time of a line of the game, which stays in the game and is only left out of the website from now on (live_chat_hide)
 function moderate_chat_line(array $actor): string
 {
+    if (!mod_may('mod_chat')) throw new CommunityRefusal(403, t('mod_denied'));
     $line = post_str('line', 40);
     if (preg_match('/^w([1-9][0-9]{0,17})$/D', $line, $m)) {
         $author = webchat_web_ready() ? val('SELECT m.id FROM zs_web_chat_lines l JOIN zs_web_members m ON m.owner=l.owner WHERE l.id=? AND l.game=0', [(int) $m[1]]) : null;
@@ -531,7 +553,8 @@ function moderate_chat(array $actor): void
     $total = (int) val('SELECT COUNT(*) FROM zs_web_chat_lines WHERE server_id=? AND at>=?', [server_id(), $from]);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     // a message only for the website (game 0) has its mark
-    $lines = $total ? rows('SELECT l.id AS line_id, l.at, l.name, l.text, ' . (webchat_web_ready() ? 'l.game' : '1 AS game') . ', m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
+    $lines = $total ? rows('SELECT l.id AS line_id, l.at, l.name, l.text, ' . (webchat_web_ready() ? 'l.game' : '1 AS game') . ', ' . (webcmd_public_ready() ? 'l.answer IS NOT NULL' : '0')
+        . ' AS command, m.id AS mid, m.display, m.role, m.chat_until, m.chat_by, HEX(l.owner) AS owner_hex
         FROM zs_web_chat_lines l LEFT JOIN zs_web_members m ON m.owner=l.owner WHERE l.server_id=? AND l.at>=? ORDER BY l.at DESC, l.id DESC LIMIT ?, ?',
         [server_id(), $from, $off, $per]) : [];
     echo '<section class="card"><h2>' . site_icon('chat') . h(t('chat_lines_title')) . '</h2><p class="dim small">' . h(t('chat_lines_help_sent', WEBCHAT_KEEP_DAYS)) . '</p>';
@@ -553,7 +576,7 @@ function moderate_chat(array $actor): void
         echo '<tr><td class="dim">' . h(community_date((int) $l['at'])) . '</td><td class="cell-main">' . $who
             . ((string) $l['name'] !== '' && (string) $l['name'] !== (string) ($l['display'] ?? '') ? ' <span class="dim small">(' . h((string) $l['name']) . ')</span>' : '')
             . ($muted ? ' <span class="badge bad">' . h(t('chat_muted_badge')) . '</span>' : '')
-            . ((int) $l['game'] === 0 ? ' <span class="badge">' . h(t('chat_web_only_badge')) . '</span>' : '')
+            . ((int) $l['command'] === 1 ? ' <span class="badge">' . h(t('cmd_badge')) . '</span>' : ((int) $l['game'] === 0 ? ' <span class="badge">' . h(t('chat_web_only_badge')) . '</span>' : ''))
             . '</td><td class="chat-text cell-wide">' . h((string) $l['text']) . '</td><td class="row-actions">';
         if (!$muted && $options !== '' && $may($l)) {
             echo '<form method="post" class="chat-mute-form" action="' . h(moderate_url()) . '" data-confirm="' . h(t('chat_mute_q', (string) ($l['display'] ?: $l['name']))) . '">'

@@ -5,7 +5,7 @@ declare(strict_types=1);
 function site_icon(string $key): string
 {
     static $icons = [
-        'home'=>'house', 'ranks'=>'ranking-star', 'fights'=>'crosshairs', 'visitors'=>'door-open', 'start'=>'flag', 'maps'=>'map', 'maplist'=>'list', 'allmaps'=>'folder-open', 'climbers'=>'mountain', 'recent'=>'person-running',
+        'home'=>'house', 'ranks'=>'ranking-star', 'mapranks'=>'map', 'fights'=>'crosshairs', 'visitors'=>'door-open', 'start'=>'flag', 'maps'=>'map', 'maplist'=>'list', 'allmaps'=>'folder-open', 'climbers'=>'mountain', 'recent'=>'person-running',
         'players'=>'user-group', 'weapons'=>'bullseye', 'seasons'=>'trophy', 'server'=>'server',
         'demo'=>'film', 'live'=>'tower-broadcast', 'admin'=>'shield-halved', 'system'=>'heart-pulse', 'search'=>'magnifying-glass',
         'menu'=>'bars', 'prev'=>'chevron-left', 'next'=>'chevron-right', 'pending'=>'hourglass-half',
@@ -19,7 +19,9 @@ function site_icon(string $key): string
         'signin'=>'right-to-bracket', 'settings'=>'gear', 'heart'=>'heart', 'community'=>'heart', 'moderate'=>'user-shield',
         'notifications'=>'bell', 'question'=>'circle-question', 'zip'=>'file-zipper', 'box'=>'box-archive',
         'send'=>'paper-plane', 'clean'=>'broom', 'wipe'=>'eraser', 'warning'=>'triangle-exclamation', 'flagged'=>'user-tag', 'hidden'=>'eye-slash', 'signout'=>'right-from-bracket',
-        'pin'=>'thumbtack', 'lists'=>'rectangle-list', 'plus'=>'plus', 'copy'=>'copy',
+        'pin'=>'thumbtack', 'lists'=>'rectangle-list', 'plus'=>'plus', 'copy'=>'copy', 'shuffle'=>'shuffle',
+        // the commands typed in the chat (lib/webcmd.php): public, for one person, of an admin
+        'command'=>'terminal', 'everybody'=>'eye', 'private'=>'lock',
         'database'=>'database', 'gamesettings'=>'screwdriver-wrench', 'undo'=>'rotate-left',
         // the community's second part (lib/lang_ratings_lists.php)
         'servers'=>'network-wired', 'follow'=>'user-plus', 'following'=>'user-check', 'unfollow'=>'user-minus', 'difficulty'=>'gauge-high',
@@ -196,6 +198,13 @@ function page_head(string $title, string $active = '', string $description = '',
     }
 }
 
+// a script only some pages need ($file of assets/), written once at the end of the page; $words: what it says, as JSON in its
+// data-words
+function page_script(string $file, ?callable $words = null): void
+{
+    $GLOBALS['ZS_PAGE_SCRIPTS'][$file] ??= $words;
+}
+
 function page_foot(): void
 {
     // what the followed players did is looked for after this page went out (lib/follows.php)
@@ -221,7 +230,11 @@ function page_foot(): void
         echo ' &middot; ' . h(admin_name()) . ' <form method="post" action="' . h(url(['p' => 'logout'])) . '" class="inline">'
             . csrf_field() . '<button class="link" type="submit">' . h(t('logout')) . '</button></form>';
     }
-    echo '</span></div></footer></body></html>';
+    echo '</span></div></footer>';
+    foreach ($GLOBALS['ZS_PAGE_SCRIPTS'] ?? [] as $file => $words) {
+        echo '<script src="' . h(asset($file)) . '" defer' . ($words === null ? '' : ' data-words="' . h(json_encode($words(), JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE)) . '"') . '></script>';
+    }
+    echo '</body></html>';
 }
 
 function page_error(int $code, string $text): void

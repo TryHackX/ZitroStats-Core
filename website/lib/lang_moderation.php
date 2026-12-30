@@ -21,6 +21,14 @@ return [
     'mod_tick' => ['I confirm', 'Potwierdzam'],
     'mod_tab_requests' => ['Requests', 'Prośby'],
     'log_rotation_add' => ['added a map to the rotation', 'dodano mapę do rotacji'],
+    'mod_tab_packages' => ['Map packages', 'Paczki map'],
+    'log_pack_approve' => ['accepted a map package', 'przyjęto paczkę map'],
+    'log_pack_reject' => ['rejected a map package', 'odrzucono paczkę map'],
+    'log_pack_deduplicate' => ['removed a refused map package', 'usunięto niepoprawną paczkę map'],
+    'log_pack_shelve' => ['took a map package off the list', 'usunięto paczkę map z listy'],
+    'log_pack_unshelve' => ['put a map package back on the list', 'przywrócono paczkę map na listę'],
+    'log_pack_uninstall' => ['removed the maps of a package from the server', 'usunięto z serwera mapy z paczki'],
+    'log_command' => ['ran a command in the game', 'użyto komendy w grze'],
     'log_map_kind' => ['changed the kind of a map', 'zmieniono rodzaj mapy'],
     'log_request_ok' => ['approved a request', 'zatwierdzono prośbę'],
     'log_request_no' => ['rejected a request', 'odrzucono prośbę'],
@@ -323,6 +331,7 @@ return [
     'chat_remove' => ['Remove from the chat', 'Usuń z czatu'],
     'chat_remove_q' => ['Remove this message from the live chat of the website?', 'Usunąć tę wiadomość z czatu na żywo strony?'],
     'chat_remove_gone' => ['This message is no longer there.', 'Tej wiadomości już nie ma.'],
+    'chat_removed' => ['Message removed.', 'Wiadomość usunięta.'],
     'log_chat_remove' => ['removed a message from the chat of the website', 'usunięto wiadomość z czatu strony'],
 
     // Moderation -> Requests -> Difficulty

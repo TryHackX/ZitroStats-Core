@@ -39,7 +39,7 @@ function browser_language(string $header): ?string
 
 // The files of the words, one a topic: lib/lang_<topic>.php gives 'key' => [English, Polish]. A key stands in the file of the
 // pages that use it, words of several parts of the website in lang_common.php.
-const LANG_TOPICS = ['common', 'menu', 'maps', 'runs', 'player', 'server', 'fightlog', 'teleports', 'account', 'lost', 'notifications', 'talk', 'sounds',
+const LANG_TOPICS = ['common', 'menu', 'maps', 'runs', 'player', 'server', 'commands', 'fightlog', 'teleports', 'account', 'lost', 'notifications', 'talk', 'sounds',
     'ratings_lists', 'requests', 'moderation', 'mail', 'panel_runs', 'panel_server', 'panel_status', 'panel_site', 'panel_game_settings', 'antifake'];
 
 function t(string $key, ...$args): string

@@ -18,7 +18,7 @@ import zlib
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'tools'))
 from map_assets import clean_pms, component, image_names, inspect_zip, pms
-from map_rotation import BUILD_WAIT, GAME_WAIT, REMOVED_DAYS, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Worker, rotation
+from map_rotation import BUILD_WAIT, GAME_WAIT, REMOVED_DAYS, VERIFY_WAIT, WEBCHAT_LINE, WEBCHAT_PENDING, Commands, Worker, rotation
 from map_share import PREFIX, Later, write_identity
 from PIL import Image
 
@@ -61,6 +61,10 @@ class Killed(BaseException):
 
 class RotationTests(unittest.TestCase):
     def setUp(self):
+        # the worker's own loop runs with a clock of the test: the thread of the commands (CommandsTests) stays out of it
+        lane=patch('map_rotation.Commands')
+        self.lane=lane.start()
+        self.addCleanup(lane.stop)
         tmp=tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
         base=Path(tmp.name)
@@ -122,6 +126,30 @@ class RotationTests(unittest.TestCase):
              self.assertRaises(Killed):
             map_rotation.main()
         return log.getvalue().splitlines(),built
+
+    def test_a_map_that_comes_in_the_same_moment_is_seen(self):
+        """7.30.0: two changes of a folder in one tick of the file system's clock have one stamp."""
+        self.worker.scan()
+        same=self.worker.stamps()
+        (self.root/'maps/late.pms').write_bytes(map_bytes())
+        with patch.object(Worker,'stamps',lambda worker: same):
+            self.assertNotEqual(self.worker.folder_stamps,self.worker.stamps())
+            self.worker.scan()
+            self.assertIn('maps/late.pms',self.worker.files)
+            # a folder that has been quiet for a while is not read again
+            with patch('map_rotation.time.time_ns',lambda: time.time()*10**9+10**9): self.worker.scan()
+            self.assertEqual(self.worker.folder_stamps,self.worker.stamps())
+
+    def test_the_commands_of_the_website_have_a_lane_of_their_own(self):
+        """7.30.0: somebody waits for the answer to a command, so it does not stand behind the jobs of the loop; a pass
+        by hand (--once) answers none."""
+        import map_rotation
+        with patch.object(sys,'argv',['map_rotation.py','--game',str(self.root),'--exchange',str(self.state),'--once']): map_rotation.main()
+        self.lane.assert_not_called()
+        self.loop(1)
+        (call,)=self.lane.call_args_list
+        self.assertEqual([Path(p).resolve() for p in call.args],[self.root.resolve(),self.state.resolve()])
+        self.lane.return_value.start.assert_called_once_with()
 
     def test_installed_download_and_repacked_pending(self):
         items=[('maps/base.pms',map_bytes()),('textures/a.png',self.png.getvalue()),('textures/edges/a.png',self.png.getvalue())]
@@ -1772,6 +1800,119 @@ class ShareTests(unittest.TestCase):
             self.assertTrue(self.same(g1/'maps/later.pms',g2/'maps/later.pms'))
             self.assertLessEqual(max(self.settle().values()),2)
             self.assertEqual(self.settle(),{1:0,2:0})
+
+
+class CommandsTests(unittest.TestCase):
+    """7.30.0: the commands of the game typed in the chat of the website (tools/map_rotation.py Commands)."""
+
+    def setUp(self):
+        tmp=tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.game=Path(tmp.name)/'game'
+        self.state=Path(tmp.name)/'exchange'
+        self.homes={}
+        for script,folder in (('zs','ZitroStats-Core'),('af','AntiFake-Extended')):
+            self.homes[script]=self.game/'scripts'/folder
+            self.homes[script].mkdir(parents=True)
+            self.write(self.homes[script]/'webcmd.json',dict(v=1,script=script,level=1,commands=[]))
+        self.state.mkdir()
+        self.lane=Commands(self.game,self.state)
+        self.lane.step()
+
+    @staticmethod
+    def write(path,value):
+        path.write_text(value if isinstance(value,str) else json.dumps(value),encoding='utf-8')
+
+    def ask(self,n,**more):
+        """A request as the website writes it; its number."""
+        name='%032x'%n
+        self.write(self.state/'commands'/(name+'.json'),dict(dict(to='zs',text='!top 2',name='Zoë',key='ab'*16,viewer=69,admin=False,ctx={'public':True}),**more))
+        return name
+
+    def out(self,name):
+        path=self.state/'commands'/(name+'.out')
+        return json.loads(path.read_text(encoding='utf-8')) if path.is_file() else None
+
+    def test_a_command_goes_to_its_script_and_the_answer_comes_back(self):
+        first,second=self.ask(1),self.ask(2,to='af',text='/visits 7d',admin=True,viewer=0)
+        self.lane.step()
+        self.assertEqual(list((self.state/'commands').glob('*')),[])
+        lines=(self.homes['zs']/('webcmd-%s.txt'%first)).read_text(encoding='utf-8').split('\n')
+        self.assertEqual(lines[:2]+lines[3:],['1','player','69','ab'*16,'Zoë','!top 2',''])
+        self.assertLess(abs(int(lines[2])-time.time()),5)
+        self.assertEqual((self.homes['af']/('webcmd-%s.txt'%second)).read_text(encoding='utf-8').split('\n')[1],'admin')
+        # the game takes the request away and writes the answer; the note of the website goes back with it
+        for script,name in (('zs',first),('af',second)):
+            (self.homes[script]/('webcmd-%s.txt'%name)).unlink()
+            self.write(self.homes[script]/('webcmd-%s.ans'%name),dict(v=1,state='ok',lines=[['ffffff',script+' ąę']]))
+        self.lane.step()
+        self.assertEqual(self.out(first),dict(v=1,state='ok',lines=[['ffffff','zs ąę']],ctx={'public':True}))
+        self.assertEqual(self.out(second)['lines'],[['ffffff','af ąę']])
+        self.assertEqual([list(home.glob('webcmd-*')) for home in self.homes.values()],[[],[]])
+        self.assertEqual(self.lane.waiting,{})
+
+    def test_the_lists_follow_the_scripts(self):
+        shown=lambda: {path.name:json.loads(path.read_text())['level'] for path in self.state.glob('webcmd-*.json')}
+        self.assertEqual(shown(),{'webcmd-zs.json':1,'webcmd-af.json':1})
+        # another setting in the game writes another list; a script that went takes its list along
+        self.write(self.homes['zs']/'webcmd.json',dict(v=1,script='zs',level=2,commands=[[]]))
+        (self.homes['af']/'webcmd.json').unlink()
+        self.lane.lists()
+        self.assertEqual(shown(),{'webcmd-zs.json':2})
+        # neither a broken list nor one of an unknown script counts
+        self.write(self.homes['zs']/'webcmd.json','{')
+        self.write(self.homes['af']/'webcmd.json',dict(script='../x'))
+        self.lane.lists()
+        self.assertEqual(shown(),{})
+        name=self.ask(1)
+        self.lane.step()
+        self.assertEqual(self.out(name),dict(state='none',ctx={'public':True}))
+
+    def test_a_request_that_is_none_is_refused_at_once(self):
+        wrong=[dict(text='!top\n/ban x'),dict(text='top'),dict(text='/'),dict(text='!'+'x'*200),dict(name='a\tb'),dict(key='AB'*16),dict(viewer='69'),dict(viewer=-1),dict(viewer=True)]
+        names=[self.ask(n,**job) for n,job in enumerate(wrong,1)]
+        broken=self.ask(90)
+        self.write(self.state/'commands'/(broken+'.json'),'{"to":')
+        self.write(self.state/'commands/other name.json','{}')
+        self.lane.step()
+        self.assertEqual([self.out(name)['state'] for name in names+[broken]],['failed']*(len(wrong)+1))
+        self.assertEqual(sorted(path.suffix for path in (self.state/'commands').iterdir()),['.out']*(len(wrong)+1))
+        self.assertEqual(list(self.homes['zs'].glob('webcmd-*')),[])
+
+    def test_a_game_that_says_nothing_does_not_run_the_command_later(self):
+        with patch.object(Commands,'WAIT',0):
+            name=self.ask(1)
+            self.lane.step()
+            self.lane.step()
+        self.assertEqual(self.out(name),dict(state='timeout',ctx={'public':True}))
+        self.assertEqual(list(self.homes['zs'].glob('webcmd-*')),[])
+        # nobody waits any more for a request that lay there while the worker was off
+        late=self.ask(2)
+        os.utime(self.state/'commands'/(late+'.json'),(time.time()-60,)*2)
+        self.lane.step()
+        self.assertEqual((self.out(late),list(self.homes['zs'].glob('webcmd-*'))),(None,[]))
+        # an answer that is none
+        for n,answer in ((3,'{"v":'),(4,'[]')):
+            name=self.ask(n)
+            self.lane.step()
+            self.write(self.homes['zs']/('webcmd-%s.ans'%name),answer)
+            self.lane.step()
+            self.assertEqual(self.out(name)['state'],'failed')
+
+    def test_only_so_many_commands_at_once_and_nothing_stays_behind(self):
+        names=[self.ask(n) for n in range(1,Commands.MOST+4)]
+        self.lane.step()
+        self.assertEqual((len(self.lane.waiting),len(list((self.state/'commands').glob('*.json')))),(Commands.MOST,3))
+        self.write(self.homes['zs']/('webcmd-%s.ans'%names[0]),dict(state='ok'))
+        self.lane.step()
+        self.lane.step()
+        self.assertEqual((len(self.lane.waiting),len(list((self.state/'commands').glob('*.json')))),(Commands.MOST,2))
+        # an answer nobody came for, and one the game wrote before the worker was started again
+        lost=self.homes['zs']/('webcmd-%s.ans'%('f'*32))
+        self.write(lost,'{}')
+        for path in (lost,self.state/'commands'/(names[0]+'.out')): os.utime(path,(time.time()-Commands.KEEP-5,)*2)
+        self.lane.tidy()
+        self.assertEqual((lost.exists(),self.out(names[0])),(False,None))
 
 
 if __name__=='__main__':

@@ -345,6 +345,7 @@ return [
     'climb_todo_n' => ['Maps left: %d, the most played first.', 'Zostało map: %d, najpierw najczęściej grane.'],
     'climb_todo_done' => ['Every map of the rotation is finished.', 'Wszystkie mapy z rotacji ukończone.'],
     'climb_todo_done_all' => ['Every map somebody has climbed on is finished.', 'Ukończone są wszystkie mapy, na których ktoś się wspinał.'],
+    'climb_todo_new' => ['Nobody has tried it here yet', 'Nikt tu jeszcze nie próbował'],
     'climb_todo_hint' => ['In the game: !randomuncaped starts a vote for one of them.', 'W grze: !randomuncaped zaczyna głosowanie na jedną z nich.'],
     'maps_done_tried' => ['Maps finished', 'Ukończone mapy'],
     'maps_done_tried_detail' => ['of the maps tried', 'spośród próbowanych map'],

@@ -406,6 +406,10 @@ CREATE TABLE IF NOT EXISTS zs_web_chat_lines (
 SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_chat_lines' AND column_name='game'),
   'DO 0','ALTER TABLE zs_web_chat_lines ADD COLUMN game TINYINT UNSIGNED NOT NULL DEFAULT 1, MODIFY text VARCHAR(500) NOT NULL DEFAULT '''', ADD KEY by_web (server_id, game, id)');
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+-- a command of the game typed in the chat for everybody (!top; lib/webcmd.php): its answer as JSON, open for an hour
+SET @zs_sql=IF(EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_chat_lines' AND column_name='answer'),
+  'DO 0','ALTER TABLE zs_web_chat_lines ADD COLUMN answer MEDIUMTEXT NULL');
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
 
 -- ---------------------------------------------------------------------------------------------------------------
 -- comments under runs and maps, private messages, friends, blocks and reports of comments and messages

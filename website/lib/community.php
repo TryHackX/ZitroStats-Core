@@ -40,7 +40,10 @@ function community_defaults(): array
         'net_rate_hour'=>200, 'net_fav_hour'=>600,
         'detect'=>true, 'detect_short_min'=>15, 'detect_short_count'=>20, 'detect_long_hours'=>24, 'detect_long_count'=>60,
         'detect_share'=>85, 'detect_action'=>'hold', 'hold_hours'=>24,
-        'mod_block'=>true, 'mod_max_days'=>7,
+        // what the moderators may do (lib/rights.php): the packages of the players' maps, the rotation, the chat, the lists and
+        // the commands of the game
+        'mod_block'=>true, 'mod_max_days'=>7, 'mod_packs'=>false, 'mod_packs_yes'=>false, 'mod_packs_swap'=>false, 'mod_packs_no'=>false, 'mod_packs_off'=>false, 'mod_packs_del'=>false,
+        'mod_unrotate'=>false, 'mod_chat'=>true, 'mod_lists'=>true, 'mod_cmd_kick'=>false, 'mod_cmd_say'=>false, 'mod_cmd_map'=>false,
         // the players' requests (lib/requests.php), who decides them and the notifications (lib/notify.php)
         'req_rotation'=>true, 'req_unrotate'=>true, 'req_coop'=>true, 'req_day'=>10, 'req_open'=>20, 'mod_rotation'=>true, 'mod_coop'=>false, 'notify'=>true,
         // the members' lists of maps (lib/lists.php); the game reads the public ones with [MapVote] ListCommands
@@ -264,6 +267,8 @@ function community_can_moderate(): bool
 function moderation_queues(): array
 {
     return ['held'=>(int) val("SELECT COUNT(*) FROM zs_web_member_ratings WHERE state='held'"), 'requests'=>requests_open_count(),
+        // an admin has the packages in the panel (panel_queues)
+        'packages'=>!is_admin() && mod_may('mod_packs') ? array_sum(packages_waiting()) : 0,
         'creports'=>reports_open_count(), 'runs'=>run_mod_on() ? run_mod_count() : 0, 'comments'=>reports_comments_count()];
 }
 

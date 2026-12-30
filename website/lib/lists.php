@@ -67,7 +67,7 @@ function list_visible(array $l): bool
 // community_may_moderate decides)
 function list_moderatable(array $l): bool
 {
-    if (!community_can_moderate() || list_own($l)) return false;
+    if (!mod_may('mod_lists') || list_own($l)) return false;
     if (is_admin()) return true;
     if (list_official($l)) return false;
     return (string) val('SELECT role FROM zs_web_members WHERE owner=UNHEX(?)', [(string) $l['owner_hex']]) !== 'moderator';
@@ -684,9 +684,11 @@ function lists_find(array $o): array
         'best' => lists_best_order(),
         'downloads' => 'l.downloads DESC, l.pins DESC, l.id DESC',
         'views' => 'l.views DESC, l.pins DESC, l.id DESC',
+        // one draw keeps its order from page to page (lib/util.php draw_or_new)
+        'random' => 'MD5(CONCAT(' . (int) ($o['draw'] ?? 0) . ", ':', l.id)), l.id",
         default => 'l.pins DESC, l.items DESC, l.updated DESC, l.id DESC',
     };
-    if (($o['mine'] ?? '') === '' && ($o['pinned'] ?? '') === '') $order = "$official DESC, $order";
+    if (($o['mine'] ?? '') === '' && ($o['pinned'] ?? '') === '' && $sort !== 'random') $order = "$official DESC, $order";
     $per = max(1, (int) ($o['per'] ?? LISTS_PER_PAGE));
     $off = max(0, ((int) ($o['page'] ?? 1) - 1) * $per);
     $list = rows('SELECT l.id, l.server_id, l.title, l.note, l.visibility, l.state, l.hidden_reason, l.items, l.pins, l.created, l.updated, ' . list_official_column() . ',

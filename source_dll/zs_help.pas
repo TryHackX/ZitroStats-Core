@@ -62,6 +62,15 @@ type
   end;
   TCmdHelps = array of TCmdHelp;
 
+  { where a command typed on the website runs (zs_engine_webcmd.inc) }
+  TWebKind = (
+    wkNone,                   { no command of ours }
+    wkPublic,                 { it only shows what everybody in the game may ask for }
+    wkGame,                   { of a player in the game: votes, saves, replays, the own screen }
+    wkAccount,                { passwords and the account: never from a chat }
+    wkAdmin,                  { an admin of the website may run it ([MySQL] WebCommands = 2) }
+    wkPanel);                 { it deletes, or wants the confirm password: the panel or the console }
+
 const
   { Word: what is typed after !zitro; More: other words that mean the topic }
   HELP_TOPICS: array[TCmdTopic] of record
@@ -122,6 +131,19 @@ const
     (Letter: 'why'; Means: 'why = reason'),
     (Letter: 'pg'; Means: 'pg = page'));
 
+  { Soldat's own commands of an admin that the website has; the library carries them out (zs_engine_webcmd.inc) }
+  WEB_SERVER: array[0..7] of record
+    Use, What: AnsiString;
+  end = (
+    (Use: '/players'; What: 'who is on the server: slot, team, kills, account'),
+    (Use: '/say t*'; What: 'a line of the admin to everybody in the game'),
+    (Use: '/pm p* t*'; What: 'a line of the admin to one player'),
+    (Use: '/map map*'; What: 'change the map now'),
+    (Use: '/nextmap'; What: 'go to the next map of the list now'),
+    (Use: '/restart'; What: 'start this map again'),
+    (Use: '/kick p*'; What: 'throw a player out of the server'),
+    (Use: '/ban p* time* [why]'; What: 'ban a player: 30m, 12h or 7d'));
+
 var
   { every command once; read only after the start of the program }
   CMD_HELP: TCmdHelps;
@@ -144,6 +166,11 @@ function HelpScore(const H: TCmdHelp; const Word: AnsiString; Topic: TCmdTopic):
 function HelpNearness(const H: TCmdHelp; const Word: AnsiString): LongInt;
 { a short name of HELP_LETTERS stands among the arguments of a usage }
 function HelpHasLetter(const Use, Letter: AnsiString): Boolean;
+{ what the website may do with a command; one this list does not name is refused }
+function HelpWebKind(const H: TCmdHelp): TWebKind;
+{ ... with a command by any of its names, spelled as NormalizeCommand gives it without ! or /. Admin: typed as an
+  admin's command (/bal on is another one than !bal) }
+function WebKindOf(const Name: AnsiString; Admin: Boolean): TWebKind;
 
 implementation
 
@@ -503,6 +530,61 @@ end;
 function HelpNames(const H: TCmdHelp): TStringArray;
 begin
   Result := SplitWords(Copy(HelpCommand(H.Use), 2, MaxInt) + ' ' + H.Others + ' ' + H.Places);
+end;
+
+const
+  WEB_PUBLIC = ' top wr pb mytimes topruns recent times coop coopme routeinfo climbtop topday topweek topmonth topseason ' +
+    'topby topo topme toppoints topdayby topweekby topmonthby topseasonby seasons topskill topi topid ' +
+    'stats rank climb session achievements achlist spree rambo otherstats status zs_search ' +
+    'map maps mapinfo mapstats topmaps mapday mapweek cmaps unbeaten rankedmaps searchmap allmaps heatmap lists list ' +
+    'topmapsby topmapsi tplist ' +
+    'wep allweapons topweapons matchup serverweapons serverwep allweaponsby topweaponsby serverweaponsby ' +
+    'mapweapstats mapwep ' +
+    'rivals versus playermaps playermatchup mapplayerstats mapplayerotherstats mapplayerweapstats mapplayerrivals ' +
+    'mapplayermatchup playerheatmap maprivals mapmatchup ' +
+    'bal server activity contact zitro zs_next zs_prev zs_page zs_first zs_end ';
+  WEB_ADMIN = ' bal mix swap move balinfo balexclude searcha zs_status zs_statusid zs_reload zs_save zs_backup zs_backups ' +
+    'zs_export zs_suspects zs_perf zs_mirror zs_fightbudget zs_matrixpreview zs_mapvote zs_maps randomizemaplist ' +
+    'climb_pending climb_run climb_approve climb_reject climb_tier climb_type climb_ranked climb_mintime climb_cp ' +
+    'climb_ghost climb_hud tele_off tele_on tele_reload ';
+
+function HelpWebKind(const H: TCmdHelp): TWebKind;
+var
+  Name: AnsiString;
+begin
+  Name := ' ' + Copy(HelpCommand(H.Use), 2, MaxInt) + ' ';
+  if cnAdmin in H.Needs then
+  begin
+    Result := wkPanel;
+    if Pos(Name, WEB_ADMIN) > 0 then
+      Result := wkAdmin;
+  end
+  else if Pos(Name, WEB_PUBLIC) > 0 then
+    Result := wkPublic
+  else if (H.Home = ctAccount) and (H.Use[1] = '/') then
+    Result := wkAccount
+  else
+    Result := wkGame;
+end;
+
+function WebKindOf(const Name: AnsiString; Admin: Boolean): TWebKind;
+var
+  k, i: LongInt;
+  Names: TStringArray;
+begin
+  Result := wkNone;
+  for k := 0 to High(CMD_HELP) do
+  begin
+    Names := HelpNames(CMD_HELP[k]);
+    for i := 0 to High(Names) do
+      if Names[i] = Name then
+      begin
+        if (cnAdmin in CMD_HELP[k].Needs) = Admin then
+          Exit(HelpWebKind(CMD_HELP[k]));
+        if Result = wkNone then
+          Result := HelpWebKind(CMD_HELP[k]);
+      end;
+  end;
 end;
 
 function HelpHere(const H: TCmdHelp; const Has: TCmdNeeds): TCmdHelp;

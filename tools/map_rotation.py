@@ -11,6 +11,7 @@ import shutil
 import stat
 import sys
 import tempfile
+import threading
 import time
 import zipfile
 from map_assets import FOLDERS, ExportWarning, clean_pms, component, dependency_files, file_hash, files_at, image_names, inspect_zip, pms, read_entry, require
@@ -55,13 +56,14 @@ def doc(path, default=None):
     return json.loads(path.read_text(encoding='utf8')) if path.exists() else default
 
 
-def atomic(path, data, mode=0o640, prefix=None):
+def atomic(path, data, mode=0o640, prefix=None, sync=True):
     fd, name=tempfile.mkstemp(dir=path.parent,prefix=prefix)
     try:
         with os.fdopen(fd,'wb') as f:
             f.write(data)
-            f.flush()
-            os.fsync(f.fileno())
+            if sync:
+                f.flush()
+                os.fsync(f.fileno())
         os.chmod(name,mode)
         os.replace(name,path)
     finally:
@@ -105,6 +107,126 @@ SUBMISSION_ERRORS = {
 }
 
 
+class Commands(threading.Thread):
+    """The commands typed in the chat of the website, in a lane of their own: somebody waits for every answer, and the rest
+    of the work may take minutes. The website leaves <exchange>/commands/<id>.json. The script that has the command (its
+    folder holds webcmd.json, the list of its commands) gets it as webcmd-<id>.txt and answers in webcmd-<id>.ans; the
+    answer goes back as <exchange>/commands/<id>.out with what the website noted for itself ("ctx"), the lists as
+    <exchange>/webcmd-<script>.json. A request is taken away before it is given to the game, so no command runs twice."""
+
+    SCRIPTS=('zs','af')
+    WAIT=12             # the game has this long for an answer (seconds)
+    FRESH=20            # a request older than this is thrown away: nobody waits for it any more
+    KEEP=120            # an answer nobody came for goes after this many seconds
+    MOST=16             # commands in the hands of the game at once
+    LIST=524288         # the largest list and the largest answer (bytes)
+
+    def __init__(self,root,state):
+        super().__init__(name='commands',daemon=True)
+        self.scripts=root/'scripts'
+        self.state=state
+        self.box=state/'commands'
+        self.homes={}       # script -> (the stamp of its list, its folder)
+        self.waiting={}     # id -> (the folder of the script, until when, the note of the website)
+        self.listed=self.tidied=None
+        self.told=None
+        self.box.mkdir(parents=True,exist_ok=True)
+        # the website writes here as into the inbox
+        if os.name!='nt' and stat.S_IMODE(self.box.stat().st_mode)!=0o2770: os.chmod(self.box,0o2770)
+
+    def lists(self):
+        found={}
+        for path in sorted(self.scripts.glob('*/webcmd.json')):
+            try:
+                info=path.stat()
+                stamp=(str(path),info.st_mtime_ns,info.st_size)
+                name=next((n for n,(s,_) in self.homes.items() if s==stamp),None)
+                if name is None:
+                    if info.st_size>self.LIST: continue
+                    data=path.read_bytes()
+                    name=json.loads(data).get('script')
+                    if name not in self.SCRIPTS or name in found: continue
+                    atomic(self.state/('webcmd-%s.json'%name),data,sync=False)
+            except (OSError,ValueError,AttributeError): continue
+            found[name]=(stamp,path.parent)
+        for name in self.SCRIPTS:
+            if name not in found: (self.state/('webcmd-%s.json'%name)).unlink(missing_ok=True)
+        self.homes=found
+
+    def answer(self,name,result,ctx=None):
+        atomic(self.box/(name+'.out'),json.dumps(dict(result,ctx=ctx),ensure_ascii=False,separators=(',',':')).encode(),sync=False)
+
+    def send(self,name,job):
+        """Gives a request to the script; what is wrong with it is its answer at once."""
+        text,who,key,viewer,ctx=(job.get(k) for k in ('text','name','key','viewer','ctx'))
+        if not (isinstance(text,str) and 2<=len(text)<=200 and text[0] in '!/' and text.isprintable()
+                and isinstance(who,str) and len(who)<=80 and (who=='' or who.isprintable())
+                and isinstance(key,str) and TOKEN.fullmatch(key) and type(viewer) is int and 0<=viewer<2**31):
+            return self.answer(name,dict(state='failed'),ctx)
+        home=self.homes.get(job.get('to'))
+        if home is None: return self.answer(name,dict(state='none'),ctx)
+        lines=['1','admin' if job.get('admin') is True else 'player',str(int(time.time())),str(viewer),key,who,text,'']
+        atomic(home[1]/('webcmd-%s.txt'%name),'\n'.join(lines).encode(),mode=0o600,sync=False)
+        self.waiting[name]=(home[1],time.monotonic()+self.WAIT,ctx)
+
+    def take(self):
+        for path in sorted(self.box.glob('*.json'))[:max(0,self.MOST-len(self.waiting))]:
+            try:
+                old=time.time()-path.stat().st_mtime>self.FRESH
+                job=json.loads(path.read_bytes()[:8192])
+            except (OSError,ValueError): old,job=False,None
+            path.unlink(missing_ok=True)
+            if old or not TOKEN.fullmatch(path.stem): continue
+            if isinstance(job,dict): self.send(path.stem,job)
+            else: self.answer(path.stem,dict(state='failed'))
+
+    def collect(self):
+        for name,(home,until,ctx) in list(self.waiting.items()):
+            path=home/('webcmd-%s.ans'%name)
+            try: raw=path.read_bytes()
+            except OSError:
+                if time.monotonic()<until: continue
+                (home/('webcmd-%s.txt'%name)).unlink(missing_ok=True)
+                result=dict(state='timeout')
+            else:
+                path.unlink(missing_ok=True)
+                try: result=json.loads(raw) if len(raw)<=self.LIST else None
+                except ValueError: result=None
+                if not isinstance(result,dict): result=dict(state='failed')
+            del self.waiting[name]
+            self.answer(name,result,ctx)
+
+    def tidy(self):
+        """The answers nobody came for: here, and those of the game from before a restart of this worker."""
+        late=time.time()-self.KEEP
+        for folder,mask in [(self.box,'*')]+[(home,'webcmd-*.ans') for _,home in self.homes.values()]:
+            for path in folder.glob(mask):
+                try:
+                    if path.stat().st_mtime<late: path.unlink(missing_ok=True)
+                except OSError: pass
+
+    def step(self):
+        now=time.monotonic()
+        if self.listed is None or now-self.listed>=2:
+            self.lists()
+            self.listed=now
+        if self.tidied is None or now-self.tidied>=30:
+            self.tidy()
+            self.tidied=now
+        self.take()
+        self.collect()
+
+    def run(self):
+        while True:
+            try: self.step()
+            except Exception as exc:
+                if self.told is None or time.monotonic()-self.told>=300:
+                    print('The commands of the website: %s'%exc,file=sys.stderr,flush=True)
+                    self.told=time.monotonic()
+                time.sleep(1)
+            time.sleep(.05 if self.waiting else .15)
+
+
 class Worker:
     def __init__(self,root,state,archive=True):
         self.root=root
@@ -137,10 +259,14 @@ class Worker:
 
     def scan(self):
         stamps=self.stamps()
+        # the clock of the files stands still for up to 10 ms: a file that comes in the same tick as the change before it
+        # leaves the stamp of the folder as it is. A folder that changed just now counts as not looked at
+        when=1 if os.name=='nt' else 2
+        settled=all(s is None or s[when]<time.time_ns()-50_000_000 for s in stamps)
         self.files=files_at(self.root)
         self.lookup={name.casefold():name for name in self.files}
         # last: a look that failed is repeated
-        self.folder_stamps=stamps
+        self.folder_stamps=stamps if settled else None
 
     def comparison(self,ref,result):
         # a map with a conflicting file stays out, the other maps of the package go on. A map with a missing asset waits
@@ -1009,6 +1135,11 @@ def main():
         behind=None     # since when the catalog is older than the list or the maps
         changed=False
         steps={}
+
+        if not args.once:
+            threading.stack_size(262144)
+            try: Commands(worker.root,state).start()
+            except OSError as exc: print('No commands of the website: %s'%exc,file=sys.stderr,flush=True)
 
         def step(name,work):
             """Does a step of the loop. An error of the disk or of a file ends neither the worker nor the chat of the

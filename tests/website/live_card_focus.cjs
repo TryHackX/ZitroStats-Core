@@ -22,7 +22,7 @@ function piece(head, script = app) {
   }
   throw new Error('no end of: ' + head);
 }
-const functions = ['liveUpdate(card, next)', 'liveSwap(old, next)', 'liveChat(part, next)', 'liveClocks()'].map(f => piece('function ' + f)).join('\n');
+const functions = ['liveUpdate(card, next)', 'liveSwap(old, next)', 'chatKeep(box, change)', 'liveChat(part, next)', 'liveClocks()'].map(f => piece('function ' + f)).join('\n');
 const block = piece("document.querySelectorAll('[data-live-url]').forEach(function (liveCard) {") + ');';
 const preview = 'let previewFrom = null;\n' + piece("document.addEventListener('click', function (event) {\n  const link = event.target.closest('a[data-map-preview]');") + ');';
 
@@ -39,12 +39,14 @@ class Node {
   set className(value) { this.setAttribute('class', value); }
   append(...list) { for (const c of list) if (typeof c === 'string') this.text += c; else this.insertBefore(c, null); }
   prepend(...list) { for (const c of list) if (typeof c !== 'string') this.insertBefore(c, this.children[0] || null); }
-  dispatchEvent() {}
+  // what a script tells the others (a folded chat counts its new lines by it)
+  dispatchEvent(event) { (this.told ||= []).push(event); }
   addEventListener(type, listener) { (this.listeners ||= {})[type] = listener; }
   hasAttribute(name) { return name in this.attributes; }
   showModal() { this.open = true; focused = this; }
   close() { this.open = false; this.listeners.close(); }
   get href() { return this.attributes.href; }
+  get isConnected() { let n = this; while (n.parent) n = n.parent; return n.tag === 'body'; }
   setAttribute(name, value) {
     this.attributes[name] = String(value);
     if (name === 'hidden') this.hidden = true;
@@ -116,7 +118,7 @@ function run(first) {
     setInterval(fn, ms) { timers.set(++seq, { at: now + ms, fn, every: ms }); return seq; },
     AbortController: class { abort() {} get signal() { return null; } },
     fetch: async () => { if (!page.answer) throw new Error('no network'); return { ok: true, json: async () => ({ html: 'x' }) }; },
-    webchatSetup() {}, setupRatings() {}, outsideClose() {}
+    webchatSetup() {}, setupRatings() {}, outsideClose() {}, CustomEvent
   };
   vm.runInNewContext(preview + '\n' + functions + '\n' + block, context);
   page.shown = () => body.children[0];
@@ -136,6 +138,7 @@ function run(first) {
   };
   return page;
 }
+class CustomEvent { constructor(type, init = {}) { this.type = type; this.detail = init.detail; } }
 const three = [['g1', 'ann', 'one'], ['g2', 'bob', 'two'], ['g3', 'ann', 'three']];
 const texts = shown => shown.querySelectorAll('li').map(li => li.querySelector('.what').textContent);
 
@@ -194,6 +197,17 @@ test('the chat takes in the new lines alone', async () => {
   assert.deepEqual([first.querySelectorAll('li')[0], first.querySelectorAll('li')[2]], kept, 'the lines that stay are the same elements');
   assert.ok(!('aria-live' in box.attributes), 'the new lines are read out');
   assert.equal(box.scrollTop, 0, 'at its end the chat follows');
+  assert.deepEqual(box.told.map(e => [e.type, e.detail]), [['zs-chat-new', 2], ['zs-chat-drawn', undefined]], 'a folded chat counts two new lines');
+});
+
+test('an answer only this visitor sees stays where it is while the lines of the chat change', async () => {
+  const first = card(30, { chat: three }), page = run(first), list = first.querySelector('ol');
+  const answer = el('li', { class: 'cmd-own', 'data-own': 'a1' }, el('span', { class: 'what' }, 'mine'));
+  list.insertBefore(answer, list.children[2]);
+  page.answer = card(30, { chat: [three[1], three[2], ['g4', 'bob', 'four']] });
+  await page.advance(7000);
+  assert.deepEqual(texts(first), ['two', 'mine', 'three', 'four'], 'its place among the lines is the same');
+  assert.equal(list.children[1], answer, 'the same element');
 });
 
 test('a time shown as its seconds does not make a line a new one', async () => {
@@ -260,12 +274,12 @@ test('a card with other parts than before comes whole, with the words typed', as
 
 test('beside the live map a line that was taken off the website goes, the others stay', () => {
   const live = source('live-map.js');
-  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en' } }, Array, Map, Set, Math, Number, Date, CustomEvent: class {}, setTimeout() {}, clearTimeout() {} };
-  vm.runInNewContext(piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
+  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en' } }, Array, Map, Set, Math, Number, Date, CustomEvent, setTimeout() {}, clearTimeout() {} };
+  vm.runInNewContext(functions + '\n' + piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
   const said = n => ({ n, t: 1000 + n, name: 'ann', text: 'line ' + n });
   // $around: the form of the moderation around the list, if any
   const open = around => {
-    const list = el('ol'), panel = el('section', { 'data-chat-empty': 'nobody' }, el('div', { class: 'motion-layout' }, el('aside', { 'data-live-chat': '' }, around ? el('form', { class: 'chat-hide-form', 'data-remove': 'Take off' }, list) : list)));
+    const list = el('ol'), panel = el('section', { 'data-chat-empty': 'nobody' }, el('div', { class: 'motion-layout' }, el('aside', { 'data-live-chat': '' }, el('div', { role: 'log' }, around ? el('form', { class: 'chat-hide-form', 'data-remove': 'Take off' }, list) : list))));
     return [list, context.chatView(panel)];
   };
   const [list, show] = open(false);
@@ -286,10 +300,10 @@ test('beside the live map a line that was taken off the website goes, the others
 
 test('beside the live map every line has its time and every day stands over its first line', () => {
   const live = source('live-map.js');
-  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en-GB' } }, Array, Map, Set, Math, Number, Date, CustomEvent: class {}, setTimeout() {}, clearTimeout() {} };
-  vm.runInNewContext(piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
+  const context = { document: { createElement: tag => el(tag), documentElement: { lang: 'en-GB' } }, Array, Map, Set, Math, Number, Date, CustomEvent, setTimeout() {}, clearTimeout() {} };
+  vm.runInNewContext(functions + '\n' + piece('function chatView(panel)', live) + '\nthis.chatView = chatView;', context);
   const list = el('ol'), panel = el('section', { 'data-chat-empty': 'nobody', 'data-chat-zone': 'Europe/Warsaw' },
-    el('div', { class: 'motion-layout' }, el('aside', { 'data-live-chat': '' }, list)));
+    el('div', { class: 'motion-layout' }, el('aside', { 'data-live-chat': '' }, el('div', { role: 'log' }, list))));
   const show = context.chatView(panel), said = (n, at) => ({ n, t: Date.parse(at) / 1000, name: 'ann', text: 'line ' + n });
   // a line as its time and its text, a day as its words
   const read = () => list.children.map(li => li.dataset.key ? li.querySelector('time').textContent + ' ' + li.querySelector('.what').textContent : li.textContent);

@@ -61,6 +61,7 @@ function privacy_site_parts(): array
     }
     if (server_chat_published()) $parts[t('prv_chat_h')][] = t('prv_chat_public', LIVE_CHAT_DAYS);
     if (webchat_settings()['on'] && has_table('zs_web_chat_lines')) $parts[t('prv_chat_h')][] = t('prv_chat', WEBCHAT_KEEP_DAYS);
+    if (array_filter(array_keys(registered_servers()), 'webcmd_ready')) $parts[t('prv_chat_h')][] = t('prv_commands');
     if (reports_on('comment') || reports_on('message')) $parts[t('prv_mod_h')][] = t('prv_report', CREP_KEEP_DAYS);
     if (community_ready()) $parts[t('prv_mod_h')][] = t('prv_log', COMMUNITY_LOG_DAYS);
     if (mail_ready() || mail_prefs_ready()) $parts[t('prv_mail_h')][] = t('prv_mail', mail_settings()['keep_days']);

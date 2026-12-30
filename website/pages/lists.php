@@ -30,9 +30,10 @@ function page_lists(): void
     // four orders as chips, the others in a list; the lowest average (3, 4 or 4.5 stars)
     $rated = social_ready('lists') && community_set('list_rate');
     $chips = $rated ? ['popular', 'best', 'new', 'az'] : ['popular', 'new', 'az'];
-    $more = social_ready('lists') ? ['downloads', 'views', 'big', 'changed'] : ['big', 'changed'];
+    $more = [...(social_ready('lists') ? ['downloads', 'views', 'big', 'changed'] : ['big', 'changed']), 'random'];
     $sort = get_str('sort', 10);
     if (!in_array($sort, array_merge($chips, $more), true)) $sort = 'popular';
+    $draw = $sort === 'random' ? draw_or_new() : 0;
     $mins = ['3'=>6, '4'=>8, '4.5'=>9];
     $min = $rated && isset($mins[get_str('min', 3)]) ? get_str('min', 3) : '';
     $q = get_str('q', 60);
@@ -40,7 +41,7 @@ function page_lists(): void
     $by = max(0, get_int('by', 0));
     $page = max(1, get_int('page', 1));
     $pinned = $favBy > 0 ? ($favOk ? (string) $favMember['owner_hex'] : '') : ($show === 'pinned' ? $viewer['owner'] : '');
-    $o = ['servers'=>$servers, 'q'=>$q, 'map'=>$map, 'by'=>$by, 'sort'=>$sort, 'page'=>$page, 'per'=>LISTS_PER_PAGE, 'min'=>$min !== '' ? $mins[$min] : 0,
+    $o = ['servers'=>$servers, 'q'=>$q, 'map'=>$map, 'by'=>$by, 'sort'=>$sort, 'draw'=>$draw, 'page'=>$page, 'per'=>LISTS_PER_PAGE, 'min'=>$min !== '' ? $mins[$min] : 0,
         'mine'=>$show === 'mine' ? $viewer['owner'] : '', 'pinned'=>$pinned];
     [$list, $total] = $favBy > 0 && !$favOk ? [[], 0] : lists_find($o);
     // what the servers play now, on the first page and as far as the search finds it
@@ -55,8 +56,8 @@ function page_lists(): void
     $author = $by > 0 && $total > 0 ? community_member_by_id($by) : null;
     if ($q !== '' || $map !== '' || $by > 0 || $favBy > 0 || $show !== '' || $min !== '' || $page > 1) header('X-Robots-Tag: noindex, follow');
     page_head(t('ml_title'), 'lists', lists_in_game($servers) ? t('ml_dir_help', '!lists', '!list') : t('ml_dir_help_web'));
-    echo '<h1>' . site_icon('lists') . h(t('ml_title')) . ' <span class="dim">' . h($multi ? t('network_all') : server_name()) . '</span></h1>'
-        . '<p class="dim">' . lists_game_hint('ml_dir_help', $servers) . '</p>' . list_new_form($viewer, $servers);
+    echo page_title('<h1>' . site_icon('lists') . h(t('ml_title')) . ' <span class="dim">' . h($multi ? t('network_all') : server_name()) . '</span></h1>', list_new_form($viewer, $servers))
+        . '<p class="dim">' . lists_game_hint('ml_dir_help', $servers) . '</p>';
     // the search, whose lists, the order
     echo '<div class="toolbar ml-toolbar"><form class="search" method="get" action="' . h(base_path() . 'index.php') . '" role="search">';
     if ($multi || count(cfg('servers', [])) > 1) echo '<input type="hidden" name="s" value="' . h(server_scope_param()) . '">';
@@ -94,7 +95,7 @@ function page_lists(): void
     echo '<select name="sort" data-autosubmit data-apply="' . h(t('ml_apply')) . '" aria-label="' . h(t('ml_sort_more')) . '"><option value="' . h($chipSort ? $params['sort'] : '') . '"'
         . ($chipSort ? ' selected' : '') . '>' . h(t('ml_sort_more')) . '…</option>';
     foreach ($more as $k) echo '<option value="' . $k . '"' . ($sort === $k ? ' selected' : '') . '>' . h(t('ml_sort_' . $k)) . '</option>';
-    echo '</select>';
+    echo '</select>' . ($draw ? draw_button(true) : '');
     if ($rated) {
         echo '<select name="min" data-autosubmit data-apply="' . h(t('ml_apply')) . '" aria-label="' . h(t('ml_min_rating')) . '"><option value="">' . h(t('ml_min_any')) . '</option>';
         foreach (array_keys($mins) as $k) {
@@ -120,7 +121,7 @@ function page_lists(): void
     $filtered = $q !== '' || $map !== '' || $by > 0 || $favBy > 0 || $min !== '' || $show !== '';
     if ($list || $now) {
         echo '<p class="dim small ml-count-line">' . h(t('ml_found', fmt_num($total + count($now)))) . '</p>' . lists_cards($list, $multi, $show === 'mine', true, $page === 1 ? $now : []);
-        echo pager($page, $pages, $params);
+        echo pager($page, $pages, $params + ['draw'=>$draw ?: '']);
     }
     if (!$list && (!$now || !$filtered)) echo '<section class="card"><p class="dim">' . h(t($filtered ? 'ml_none_match' : 'ml_none')) . '</p></section>';
     page_foot();
@@ -252,7 +253,9 @@ function page_list(): void
         list_download_zip($l);
         return;
     }
-    if (!list_public($l)) header('X-Robots-Tag: noindex, nofollow');
+    // a random order to look around in: its draw stands in the address (lib/util.php draw_or_new)
+    $draw = get_str('order', 320) === 'random' ? draw_or_new() : 0;
+    if (!list_public($l) || $draw) header('X-Robots-Tag: noindex, nofollow');
     $own = list_own($l);
     $edit = list_editable($l);
     // the stars of a public list (lib/social.php: not the owner's own) and the views of its page
@@ -287,7 +290,7 @@ function page_list(): void
     }
     if ($edit) echo list_names_offers($l, $items);
     list_actions($l, $own, $edit, $items);
-    list_maps_table($l, $edit, $items);
+    list_maps_table($l, $edit, $items, $draw);
     page_foot();
 }
 
@@ -368,7 +371,7 @@ function list_actions(array $l, bool $own, bool $edit, array $items): void
 
 // The maps of a list: the picture and the name, in the rotation or not, the rating, the size, when it came; who may
 // change it ($edit) takes a map off. The columns sort as on the other lists of maps.
-function list_maps_table(array $l, bool $edit, array $items): void
+function list_maps_table(array $l, bool $edit, array $items, int $draw = 0): void
 {
     $sid = (int) $l['server_id'];
     $id = (int) $l['id'];
@@ -398,10 +401,14 @@ function list_maps_table(array $l, bool $edit, array $items): void
     }
     $columns = ['pos'=>'pos', 'name'=>'name', 'rotation'=>'rotation', 'rating'=>'rating', 'size'=>'size', 'added'=>'added'];
     $order = table_order($columns);
-    $records = array_values(ordered_records($records, $order, $columns));
+    $records = $draw ? draw_order($records, $draw, static fn(array $r): string => $r['target']) : array_values(ordered_records($records, $order, $columns));
     [$off, $pages, $page, $per] = paging(count($records), get_int('page', 1), LIST_MAPS_PER_PAGE);
     $slice = array_slice($records, $off, $per);
-    $params = ['p'=>'list', 'id'=>$id, 'order'=>order_param($order)];
+    $params = ['p'=>'list', 'id'=>$id, 'order'=>$draw ? 'random' : order_param($order)];
+    if (count($records) > 1) {
+        echo '<div class="toolbar">' . order_field($params, ['' => t('order_list'), 'name' => t('allmaps_sort_az'), '-name' => t('allmaps_sort_za'), '-rating' => t('allmaps_sort_rated'),
+            '-size' => t('allmaps_sort_area'), 'size' => t('allmaps_sort_areaup'), '-added' => t('order_added'), 'random' => t('allmaps_sort_random')], 'list-maps') . '</div>';
+    }
     $head = static fn(string $key, string $label, string $class = '') => order_header($key, $label, $order, $params, $class, 'list-maps');
     $mine = rating_map_votes($sid, array_column($slice, 'name'));
     // a name links to the map's page only when the map has statistics (as on the map rotation and "All maps")
@@ -428,7 +435,7 @@ function list_maps_table(array $l, bool $edit, array $items): void
         }
         echo '</tr>';
     }
-    echo '</tbody></table></div>' . pager($page, $pages, $params, 'list-maps') . '</section>';
+    echo '</tbody></table></div>' . pager($page, $pages, $params + ['draw'=>$draw ?: ''], 'list-maps') . '</section>';
 }
 
 // a file name of the list's title (the ASCII name list-<id> stays for the browsers that read only it)

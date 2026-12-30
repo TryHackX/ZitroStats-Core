@@ -193,7 +193,7 @@ function server_switch_url(): string
 // ---------------- the moderation ----------------
 
 // Its tabs: [tab => [its group in the full menu, its group in the short one]], in the order of each group.
-const MODERATION_PAGES = ['requests' => ['decide', 'decide'], 'creports' => ['decide', 'decide'], 'runs' => ['decide', 'decide'], 'recent' => ['ratings', 'content'],
+const MODERATION_PAGES = ['requests' => ['decide', 'decide'], 'packages' => ['decide', 'decide'], 'creports' => ['decide', 'decide'], 'runs' => ['decide', 'decide'], 'recent' => ['ratings', 'content'],
     'held' => ['ratings', 'decide'], 'comments' => ['content', 'content'], 'lists' => ['content', 'content'], 'chat' => ['content', 'content'],
     'flagged' => ['accounts', 'accounts'], 'blocks' => ['accounts', 'accounts'], 'log' => ['accounts', 'accounts']];
 
@@ -226,6 +226,21 @@ function panel_antifake_button(int $sid, int $pid): string
     return '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'admin', 'a' => 'afaccount', 'ps' => $sid, 'pp' => $pid])) . '">' . site_icon('af_overview') . h(t('af_open_account')) . '</a>';
 }
 
+// The packages of the players' maps that wait for a decision: [server => how many], only what is above 0
+function packages_waiting(): array
+{
+    $packages = $seen = [];
+    foreach (array_keys(registered_servers()) as $sid) {
+        // servers that share a folder share its packages
+        $dir = rotation_dir((int) $sid);
+        if ($dir === null || isset($seen[$dir])) continue;
+        $seen[$dir] = true;
+        $n = rotation_submissions_waiting($dir);
+        if ($n > 0) $packages[(int) $sid] = $n;
+    }
+    return $packages;
+}
+
 // What waits for a decision in the panel, on every server: [queue => [server => how many]], only what is above 0.
 function panel_queues(): array
 {
@@ -238,20 +253,11 @@ function panel_queues(): array
         return $out;
     };
     $climb = array_filter(array_keys(registered_servers()), 'panel_climb');
-    $packages = $seen = [];
-    foreach (array_keys(registered_servers()) as $sid) {
-        // servers that share a folder share its packages
-        $dir = rotation_dir((int) $sid);
-        if ($dir === null || isset($seen[$dir])) continue;
-        $seen[$dir] = true;
-        $n = rotation_submissions_waiting($dir);
-        if ($n > 0) $packages[(int) $sid] = $n;
-    }
     return $memo[$key] = [
         'runs' => $climb ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_climb_runs WHERE status='pending' AND server_id IN (" . implode(',', $climb) . ')') : [],
         'run_reports' => has_table('zs_web_run_reports') ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_run_reports WHERE status='open'") : [],
         'map_reports' => map_reports_ready() ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_map_reports WHERE status='open'") : [],
-        'packages' => $packages,
+        'packages' => packages_waiting(),
         // the accounts of the game somebody lost, with the details of the player (pages/account_reports.php)
         'lost' => has_table('zs_web_account_reports') ? $counted("SELECT server_id, COUNT(*) AS n FROM zs_web_account_reports WHERE state='open' AND details IS NOT NULL") : [],
     ];
@@ -297,7 +303,8 @@ function moderation_waiting(): array
 function moderation_queue_url(array $queues): string
 {
     $first = array_key_first(array_filter($queues));
-    return url(['s' => server_id(), 'p' => 'moderate'] + ($first === null ? [] : ['t' => $first] + ($first === 'comments' ? ['cf' => 'links'] : [])));
+    return url(['s' => $first === 'packages' ? panel_queue_server(packages_waiting()) : server_id(), 'p' => 'moderate']
+        + ($first === null ? [] : ['t' => $first] + ($first === 'comments' ? ['cf' => 'links'] : [])));
 }
 
 // The pages of the panel: [a= => [its name, its icon, its group in the full menu ('' none), its group in the short one and its

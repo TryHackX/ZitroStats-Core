@@ -33,6 +33,8 @@ function read_json_file(string $path, array $default = [], int $depth = 64): arr
 function map_files_members(int $sid): array { return $sid === 1 ? $GLOBALS['mates'] : []; }
 function server_live_map(int $sid): string { return $GLOBALS['played'][$sid] ?? ''; }
 function admin_name(): string { return 'Admin'; }
+function mod_may(string $right): bool { return true; }
+function is_admin(): bool { return true; }
 function site_icon(string $key): string { return ''; }
 function all_servers_view(): bool { return false; }
 function csrf_field(): string { return ''; }

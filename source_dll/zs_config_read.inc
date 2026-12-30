@@ -94,6 +94,7 @@
     else if Key = 'websitetables' then C.MySQLWebsiteTables := BoolVal(C.MySQLWebsiteTables)
     else if Key = 'weblivechat' then C.WebLiveChat := BoolVal(C.WebLiveChat)
     else if Key = 'weblivechatlines' then C.WebLiveChatLines := IntVal(D.WebLiveChatLines, 1, 50)
+    else if Key = 'webcommands' then C.WebCommands := IntVal(D.WebCommands, 0, 2)
     else if (Key = 'sharedprofiles') or (Key = 'sharedstats') then C.MySQLShareProfiles := BoolVal(C.MySQLShareProfiles)
     else if Key = 'sharedrankings' then C.MySQLShareRankings := BoolVal(C.MySQLShareRankings)
     else if Key = 'sharedmaps' then C.MySQLShareMaps := BoolVal(C.MySQLShareMaps)

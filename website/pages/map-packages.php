@@ -75,13 +75,29 @@ function rotation_owns_receipt(int $sid, string $id): bool
 
 // the note of the admin's pages of a shared server that is not the lead (Map rotation -> Upload policy, Map
 // submissions): its packages go to the lead, under the lead's upload policy; $tab and $anchor: the lead's page linked
+// The right a moderator needs for a decision about a package (lib/rights.php)
+const PACKAGE_RIGHTS = ['approve'=>'mod_packs_yes', 'reject'=>'mod_packs_no', 'deduplicate'=>'mod_packs_off', 'shelve'=>'mod_packs_off', 'unshelve'=>'mod_packs_off', 'uninstall'=>'mod_packs_del'];
+
+// The page of the packages of $sid: in the panel for an admin, in the moderation for a moderator
+function packages_page(int $sid): array
+{
+    return is_admin() ? ['p'=>'admin','a'=>'submissions','s'=>$sid] : ['p'=>'moderate','t'=>'packages','s'=>$sid];
+}
+
+// What a moderator did with a package, in the log of the moderation (an admin's decisions are in the history of the rotation)
+function package_mod_log(int $sid, string $dir, string $action, string $ref, string $map = ''): void
+{
+    $maps = $map !== '' ? [$map] : array_column((array)(read_json_file($dir.'/reviews/'.$ref.'.json', [], 32)['maps'] ?? []), 'name');
+    community_log(community_actor(), 'pack_'.$action, null, $sid, 'package', substr($ref, 0, 8), implode(', ', $maps));
+}
+
 function rotation_lead_note(int $sid, string $tab, string $anchor = ''): string
 {
     $lead = map_files_upload_target($sid);
     if ($lead === $sid) return '';
     $name = (string) (registered_servers()[$lead]['name'] ?? '#'.$lead);
     return '<p class="note info rotation-lead-note">'.site_icon('link').' '.h(t($tab === 'submissions' ? 'up_lead_queue' : 'up_lead_policy', $name))
-        .' <a href="'.h(url(['p'=>'admin','a'=>$tab,'s'=>$lead]).$anchor).'">'.h(t('up_lead_open', $name)).'</a></p>';
+        .' <a href="'.h(url($tab === 'submissions' ? packages_page($lead) : ['p'=>'admin','a'=>$tab,'s'=>$lead]).$anchor).'">'.h(t('up_lead_open', $name)).'</a></p>';
 }
 
 // the server that holds the package of a receipt of this browser, when the servers $sids of the page send their
@@ -313,7 +329,10 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         if (!$duplicate && !$worded && !empty($review['error'])) echo '<p class="small dim package-error">'.h(map_check_error_text((string)$review['error'])).'</p>';
     }
     $installing = !empty($review['installing']);
-    $deciding = $status==='pending' && !$blocked;
+    // a moderator sees the choices and the buttons the admins let the moderators use
+    $accepts = mod_may('mod_packs_yes');
+    $swaps = mod_may('mod_packs_swap');
+    $deciding = $status==='pending' && !$blocked && $accepts;
     // each map of an accepted package can go by itself, while it has several
     $single = $leaving || count(rotation_package_installed($review)) < 2 ? [] : rotation_package_installed($review);
     $form = 'package-'.$review['id'];
@@ -325,9 +344,10 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         // tools/map_rotation.py); a conflicting file still keeps a map out
         $conflict = !empty($map['conflicts']);
         $missing = !$conflict && !empty($map['missing']);
-        $problem = $conflict || !empty($map['missing']);
+        $locked = !$swaps && !empty($map['update']);
+        $problem = $conflict || $locked || !empty($map['missing']);
         $missingAny = $missingAny || $missing;
-        $updates = $updates || (!$conflict && !empty($map['update']));
+        $updates = $updates || (!$conflict && !$locked && !empty($map['update']));
         // only a map that cannot go in is dimmed (one with missing files can, after a look)
         echo '<div class="package-map'.($conflict ? ' has-problem' : ($missing ? ' has-missing' : '')).'">';
         if (!empty($map['thumb'])) {
@@ -366,6 +386,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
             echo '<p class="package-clean">'.site_icon('clean').h(sprintf(rot_label('Installed without %s of extra data at the end of the file, which the game does not read',
                 'Instalacja bez %s zbędnych danych na końcu pliku, których gra nie czyta'), $trailer < 1024 ? $trailer.' B' : rotation_size($trailer))).'</p>';
         }
+        if ($locked && $deciding) echo '<p class="package-missing-note">'.site_icon('private').h(rot_label('This map would replace the installed one: only an admin may accept it.','Ta mapa zastąpiłaby już zainstalowaną: może ją przyjąć tylko admin.')).'</p>';
         if ($missing && $deciding) {
             echo '<p class="package-missing-note">'.site_icon('flag').h(rot_label('Files are missing (listed below). You can install the map without them: choose it and confirm under the maps. The preview shows the default texture of the game in place of a missing one.',
                 'Brakuje plików (lista niżej). Możesz zainstalować mapę bez nich: wybierz ją i potwierdź pod mapami. Podgląd pokazuje w miejscu brakującej tekstury domyślną teksturę gry.')).'</p>';
@@ -375,7 +396,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
             // the map's choice belongs to the decision form below (form=); a map with missing files starts as left out
             echo '<fieldset class="package-choice"><legend class="sr-only">'.h(sprintf(rot_label('Decision: %s','Decyzja: %s'), $map['name'])).'</legend>';
             foreach (['rotation'=>rot_label('Rotation','Do maplisty'), 'files'=>rot_label('Files only','Tylko pliki'), 'skip'=>rot_label('Reject','Odrzuć')] as $value=>$label) {
-                $off = $conflict && $value!=='skip';
+                $off = ($conflict || $locked) && $value!=='skip';
                 $on = $problem ? $value==='skip' : $value==='rotation';
                 echo '<label><input type="radio" form="'.h($form).'" name="map['.$i.']" value="'.$value.'"'.($on ? ' checked' : '').($off ? ' disabled' : '')
                     .($missing && $value!=='skip' ? ' data-missing' : '').(!empty($map['update']) && $value!=='skip' ? ' data-update' : '').'>'
@@ -401,7 +422,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
     // of a package rejected after its installation had stopped halfway
     if (!empty($review['left'])) rotation_review_paths(rot_label('Files that stayed on the server','Pliki, które zostały na serwerze'), (array)$review['left'], true);
     if (!empty($review['files'])) rotation_review_manifest($review);
-    if (($duplicate || $status==='invalid') && !$installing) {
+    if (($duplicate || $status==='invalid') && !$installing && mod_may('mod_packs_off')) {
         // a package the check refused goes from the list the same way
         echo '<form method="post" class="package-decision">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
             .'<div><button class="ghost" name="action" value="deduplicate">'.site_icon('delete')
@@ -409,6 +430,8 @@ function rotation_review_card(array $review, string $fields, array $registered, 
             .' <small class="dim">'.h($duplicate ? rot_label('A repeated package leaves the list by itself after a week.','Powtórzona paczka sama zniknie z listy po tygodniu.')
                 : rot_label('A refused package leaves the list by itself after a week.','Odrzucona paczka sama zniknie z listy po tygodniu.')).'</small>'
             .'</div></form>';
+    } elseif ($status==='pending' && !$accepts && !mod_may('mod_packs_no')) {
+        echo '<p class="note info">'.site_icon('review').' '.h(rot_label('You can look through the package; an admin decides about it.','Możesz obejrzeć paczkę; decyduje o niej admin.')).'</p>';
     } elseif ($status==='pending') {
         echo '<form method="post" class="package-decision" id="'.h($form).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">';
         if ($deciding) {
@@ -434,7 +457,7 @@ function rotation_review_card(array $review, string $fields, array $registered, 
         echo '<div>';
         if ($deciding) echo '<button class="primary" name="action" value="approve">'.site_icon('check')
             .h($installing ? rot_label('Resume installation','Wznów instalację') : rot_label('Approve the choices','Zatwierdź wybór')).'</button>';
-        echo '<button name="action" value="reject" formnovalidate>'.site_icon('reject').h(rot_label('Reject package','Odrzuć paczkę')).'</button>'
+        if (mod_may('mod_packs_no')) echo '<button name="action" value="reject" formnovalidate>'.site_icon('reject').h(rot_label('Reject package','Odrzuć paczkę')).'</button>'
             .($installing ? ' <small class="dim">'.h(rot_label('The installation stopped halfway. After a rejection the files already copied stay on the server.',
                 'Instalacja przerwała się w połowie. Po odrzuceniu pliki, które zdążyły się skopiować, zostaną na serwerze.')).'</small>' : '');
         echo '</div></form>';
@@ -468,10 +491,11 @@ function rotation_decided_card(array $review, string $fields, bool $away, bool $
     }
     if (!empty($review['removed'])) rotation_removed_files(server_id(), $review);
     if ($review['status'] === 'removed') return;
-    echo '<div class="package-decision"><div><form method="post">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
+    $buttons = (mod_may('mod_packs_off') ? '<form method="post">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
         .($away ? '<button name="action" value="unshelve">'.site_icon('reset').h(rot_label('Put back on the list','Przywróć na listę'))
-            : '<button name="action" value="shelve">'.site_icon('hidden').h(rot_label('Take off the list','Usuń z listy'))).'</button></form>'
-        .rotation_uninstall_form($review, $fields).'</div></div>';
+            : '<button name="action" value="shelve">'.site_icon('hidden').h(rot_label('Take off the list','Usuń z listy'))).'</button></form>' : '')
+        .rotation_uninstall_form($review, $fields);
+    if ($buttons !== '') echo '<div class="package-decision"><div>'.$buttons.'</div></div>';
 }
 
 // The button, with the password, that removes the maps an accepted package has on the server, or only its map $map; '' when
@@ -480,7 +504,7 @@ function rotation_uninstall_form(array $review, string $fields, string $map = ''
 {
     $sid = server_id();
     $maps = $map === '' ? rotation_package_installed($review) : [$map];
-    if (!$maps) return '';
+    if (!$maps || !mod_may('mod_packs_del')) return '';
     $one = count($maps) === 1;
     $name = static fn(int $id): string => (string)(registered_servers()[$id]['name'] ?? '#'.$id);
     $copies = array_keys(rotation_package_elsewhere($sid, $review, $maps));
@@ -494,7 +518,7 @@ function rotation_uninstall_form(array $review, string $fields, string $map = ''
             'Statystyki i rekordy zostaną, ale powtórek z usuniętej mapy nie da się już odtworzyć. Usunięte pliki będzie można stąd pobrać przez %d dni.'), ROTATION_REMOVED_DAYS);
     return '<form method="post"'.($map === '' ? '' : ' class="package-map-remove"').' data-title="'.h($map === '' ? rot_label('Remove the package with its maps?','Usunąć paczkę razem z mapami?')
             : sprintf(rot_label('Remove the map %s?','Usunąć mapę %s?'), $map)).'" data-confirm="'.h($text).'">'.$fields.'<input type="hidden" name="ref" value="'.h($review['id']).'">'
-        .($map === '' ? '' : '<input type="hidden" name="map" value="'.h($map).'">').admin_reauth_guard()
+        .($map === '' ? '' : '<input type="hidden" name="map" value="'.h($map).'">').(is_admin() ? admin_reauth_guard() : '')
         .'<button class="'.($map === '' ? 'bad' : 'ghost').'" name="action" value="uninstall">'.site_icon('delete')
         .h($map !== '' ? rot_label('Remove the map','Usuń mapę') : ($one ? rot_label('Remove with its map','Usuń razem z mapą') : rot_label('Remove with its maps','Usuń razem z mapami'))).'</button></form>';
 }
@@ -522,14 +546,14 @@ function rotation_removed_files(int $sid, array $review): void
     if ($kept) rotation_review_paths(rot_label('Files that stayed on the server','Pliki, które zostały na serwerze'), $kept, true);
     $archive = rotation_dir($sid).'/removed/'.$review['id'].'.zip';
     if (is_file($archive)) {
-        echo '<div class="package-decision"><div><a class="btn small" href="'.h(url(['p'=>'admin','a'=>'submissions','s'=>$sid,'removed'=>$review['id']])).'">'.site_icon('download')
+        echo '<div class="package-decision"><div><a class="btn small" href="'.h(url(packages_page($sid)+['removed'=>$review['id']])).'">'.site_icon('download')
             .h(rot_label('Download the removed files (ZIP)','Pobierz usunięte pliki (ZIP)')).'</a><small class="dim">'
             .h(sprintf(rot_label('Kept until %s. Sent as a new package, it brings the maps back.','Do pobrania do %s. Wysłane jako nowa paczka przywrócą mapy.'),
                 date('Y-m-d', (int)filemtime($archive) + ROTATION_REMOVED_DAYS * 86400))).'</small></div></div>';
     }
 }
 
-// the archive of the files that went with the package $ref, for an admin
+// the archive of the files that went with the package $ref, for an admin or a moderator who sees the packages
 function rotation_removed_send(?string $dir, string $ref): void
 {
     $file = $dir && preg_match('/^[a-f0-9]{32}$/D', $ref) ? @fopen($dir.'/removed/'.$ref.'.zip', 'rb') : false;
@@ -626,6 +650,9 @@ function rotation_package_choices(string $dir, string $ref): array
     }
     if (!array_diff($choices, ['skip'])) {
         rotation_input_error(rot_label('Choose at least one map to install, or reject the package.','Wybierz co najmniej jedną mapę do instalacji albo odrzuć paczkę.'));
+    }
+    if ($update && !mod_may('mod_packs_swap')) {
+        rotation_input_error(rot_label('Only an admin may accept a map that replaces an installed one.','Mapę, która zastąpi zainstalowaną, może przyjąć tylko admin.'));
     }
     if ($missing && !isset($_POST['confirm_missing'])) {
         rotation_input_error(rot_label('Confirm installing the chosen maps without their missing files.','Potwierdź instalację wybranych map bez brakujących plików.'));

@@ -541,6 +541,9 @@ type
       in the public live sample of the website }
     WebLiveChat: Boolean;
     WebLiveChatLines: LongInt;
+    { [MySQL] WebCommands: the commands typed in the chat of the website (zs_engine_webcmd.inc): 0 = none,
+      1 = those of the players that only show something, 2 = also those of the website's admins }
+    WebCommands: LongInt;
     ClimbJsonPath: AnsiString;
     ClimbJsonTop: LongInt;             { the times of every map in climb.json }
     ClimbTierBase: array[1..6] of LongInt;   { the points of a map of each difficulty }
@@ -1282,6 +1285,7 @@ begin
   C.ClimbWebMotion := False;
   C.WebLiveChat := False;
   C.WebLiveChatLines := 20;
+  C.WebCommands := 1;
   C.ClimbJsonPath := 'nickreg/climb.json';
   C.ClimbJsonTop := 10;
   C.ClimbTierBase[1] := 10;

@@ -99,6 +99,7 @@ var
   TeamSpawn: TTeamSpawn;
   TopCopy: TTopCopy;
   TopCopy2: TTopCopy;
+  AccountCopy: TTopCopy;
   MapListEv: TMapList;
   DamageEv: TDamage;
   KillEv: TKill;
@@ -185,6 +186,7 @@ begin
   TopCopy := TTopCopy(Sym(Lib, 'ZS_API_Top_Player_Copy'));
   { the same with the computer of the account (API 17) }
   TopCopy2 := TTopCopy(Sym(Lib, 'ZS_API_Top_Player_Copy2'));
+  AccountCopy := TTopCopy(Sym(Lib, 'ZS_API_Account_Copy'));
   { the maps list of the map vote }
   MapListEv := TMapList(Sym(Lib, 'ZS_Ev_Map_List'));
   { a hit with the velocities of both players (API 15), and a kill }
@@ -342,6 +344,12 @@ begin
   Check(Format('Top_Player_Copy2: the text of Top_Player_Copy, a tab and the computer (%d)', [n]),
     (n >= 0) and (n < SizeOf(Buf)) and (Buf[n] = #0) and (((Txt = '') and (Txt2 = '')) or
     ((Copy(Txt2, 1, Length(Txt) + 1) = Txt + #9) and (Pos(#9, Copy(Txt2, Length(Txt) + 2, MaxInt)) = 0))));
+  { the same text by the number of an account (7.30.0): nobody has 0 or a number out of the list }
+  Buf[0] := 'X';
+  Check('Account_Copy: a buffer of one byte gets the closing zero', (AccountCopy(1, @Buf[0], 1) = 0) and (Buf[0] = #0));
+  Check('Account_Copy: no buffer', AccountCopy(1, nil, 16) = 0);
+  Check('Account_Copy: no such account', (AccountCopy(0, @Buf[0], SizeOf(Buf)) = 0) and (AccountCopy(-1, @Buf[0], SizeOf(Buf)) = 0) and
+    (AccountCopy(MaxInt, @Buf[0], SizeOf(Buf)) = 0) and (Buf[0] = #0));
 
   { the map vote: the maps list of main.pas; /votemap (also what F12 sends) is claimed while the map
     vote is on (the default), /map and /nextmap stay the server's (slot 5 plays no part here) }

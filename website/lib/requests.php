@@ -37,15 +37,19 @@ function requests_ready(): bool
 // an admin, or a moderator when the admin lets moderators change the rotation
 function rotation_can_add(): bool
 {
-    if (is_admin()) return true;
-    return community_ready() && community_set('mod_rotation') && community_role() === 'moderator';
+    return mod_may('mod_rotation');
+}
+
+// taking a map out of it
+function rotation_can_remove(): bool
+{
+    return mod_may('mod_unrotate');
 }
 
 // the kind of a map of Climb
 function coop_can_decide(): bool
 {
-    if (is_admin()) return true;
-    return community_ready() && community_set('mod_coop') && community_role() === 'moderator';
+    return mod_may('mod_coop');
 }
 
 // the players may ask for maps (a kind of request is on): their requests have a page of their own.
@@ -81,8 +85,8 @@ function request_text(string $what, string $kind, string $name, ...$more): strin
 
 function request_can_decide(string $kind): bool
 {
-    // taking a map out of the rotation is an admin's decision (moderators see that)
-    if ($kind === 'unrotate' || $kind === 'tele' || $kind === 'telefix') return is_admin();
+    if ($kind === 'tele' || $kind === 'telefix') return is_admin();
+    if ($kind === 'unrotate') return rotation_can_remove();
     return $kind === 'rotation' ? rotation_can_add() : coop_can_decide();
 }
 

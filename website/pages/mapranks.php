@@ -22,7 +22,7 @@ function page_mapranks(): void
     foreach ([false, true] as $climb) {
         $of = array_filter($boards, static fn(string $k): bool => isset(MAP_RANKS_CLIMB[$k]) === $climb, ARRAY_FILTER_USE_KEY);
         if (!$of) continue;
-        if ($both) echo '<h2 class="map-ranks-head">' . h(t($climb ? 'mr_climb' : 'mr_fights')) . '</h2>';
+        if ($both) echo '<h2 class="map-ranks-head">' . site_icon($climb ? 'climbers' : 'fights') . h(t($climb ? 'mr_climb' : 'mr_fights')) . '</h2>';
         echo '<div class="map-ranks">';
         foreach ($of as $key => $list) echo map_rank_card($key, $list, count($sids) > 1);
         echo '</div>';

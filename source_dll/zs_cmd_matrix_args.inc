@@ -672,7 +672,7 @@ begin
   Result := -1;
   if not ByRank and (Slot < 1) and (Who = '') then
   begin
-    Out(E, Slot, 'The console has no statistics of its own: name a player, e.g. ' + Example + '.', CLR_WARN);
+    Out(E, Slot, NoOwnText(E, Example), CLR_WARN);
     Exit;
   end;
   Refused := FindRefused;

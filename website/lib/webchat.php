@@ -149,9 +149,13 @@ function webchat_recent(int $sid): array
         }
         $lines = [];
         if (webchat_web_ready()) {
-            $rows = rows('SELECT id, at, name, text FROM zs_web_chat_lines WHERE server_id=? AND game=0 AND at>=? ORDER BY id DESC LIMIT '
-                . WEBCHAT_WEB_SHOWN, [$sid, time() - WEBCHAT_WEB_HOURS * 3600]);
-            foreach (array_reverse($rows) as $r) $lines[] = ['id' => (int) $r['id'], 'at' => (int) $r['at'], 'name' => (string) $r['name'], 'text' => (string) $r['text']];
+            // the public commands of the last hour with them (lib/webcmd.php): "cmd", their answer opens by the id
+            $commands = webcmd_public_ready();
+            $rows = rows('SELECT id, at, name, text' . ($commands ? ', answer IS NOT NULL AS cmd' : '') . ' FROM zs_web_chat_lines WHERE server_id=? AND game=0 AND at>=?'
+                . ($commands ? ' AND (answer IS NULL OR at>=' . (time() - WEBCMD_SHOWN) . ')' : '') . ' ORDER BY id DESC LIMIT ' . WEBCHAT_WEB_SHOWN, [$sid, time() - WEBCHAT_WEB_HOURS * 3600]);
+            foreach (array_reverse($rows) as $r) {
+                $lines[] = ['id' => (int) $r['id'], 'at' => (int) $r['at'], 'name' => (string) $r['name'], 'text' => (string) $r['text']] + ((int) ($r['cmd'] ?? 0) === 1 ? ['cmd' => true] : []);
+            }
         }
         if ($apcu) apcu_store($key, $lines, 5);
         return $lines;
@@ -277,6 +281,7 @@ function webchat_keep_from(): int
 function webchat_gc(): void
 {
     if (!has_table('zs_web_chat_lines')) return;
+    webcmd_gc();
     for ($i = 0; $i < 10 && q('DELETE FROM zs_web_chat_lines WHERE at<? LIMIT 5000', [webchat_keep_from()])->rowCount() === 5000; $i++);
 }
 
@@ -286,6 +291,7 @@ function webchat_form(int $sid): string
 {
     if (!webchat_ready($sid)) return '';
     $name = webchat_name($sid);
+    if ($name === null && ($commands = webcmd_attributes($sid)) !== '') return webcmd_form($sid, $commands);
     if ($name === null) {
         return '<p class="webchat-signin">' . site_icon('signin') . '<a href="' . h(player_signin_url()) . '">' . h(t('webchat_signin')) . '</a></p>';
     }
@@ -303,9 +309,9 @@ function webchat_form(int $sid): string
         'delivered' => t('webchat_delivered'), 'undelivered' => t('webchat_undelivered')];
     $attrs = '';
     foreach ($data as $k => $v) $attrs .= ' data-' . $k . '="' . h($v) . '"';
-    return '<form class="webchat-form" method="post" action="' . h(url(['s' => $sid, 'p' => 'webchat'])) . '" data-webchat' . $attrs . '>' . csrf_field()
+    return '<form class="webchat-form" method="post" action="' . h(url(['s' => $sid, 'p' => 'webchat'])) . '" data-webchat' . $attrs . webcmd_attributes($sid) . '>' . csrf_field()
         . '<label class="sr-only" for="' . $id . '">' . h(t('webchat_label')) . '</label>'
-        . '<div class="webchat-row"><input id="' . $id . '" name="text" maxlength="' . WEBCHAT_MAX . '" required autocomplete="off"'
+        . '<div class="webchat-row">' . webcmd_button($sid) . '<input id="' . $id . '" name="text" maxlength="' . WEBCHAT_MAX . '" required autocomplete="off"'
         . ' enterkeyhint="send" placeholder="' . h(t('webchat_placeholder', $name)) . '" aria-describedby="' . $id . '-count">'
         . '<button class="primary" type="submit" aria-label="' . h(t('webchat_send')) . '" title="' . h(t('webchat_send')) . '">'
         . site_icon('send') . '</button></div>'
@@ -409,7 +415,9 @@ function webchat_post(int $sid): array
     $toGame = post_str('to', 8) !== 'web';
     if (!$toGame && ($member === null || !webchat_web_ready())) return [422, t('webchat_web_off')];
     $text = webchat_clean(post_str('text', 4000), WEBCHAT_MAX);
-    // a line of the game that starts with / or ! is a command: from the website it is only text
+    // a command never becomes a line of the chat: what follows /login is a password (assets/chat.js sends the commands to
+    // p=webcmd)
+    if (webcmd_parse($text) !== null) return [422, t(webcmd_ready($sid) ? 'cmd_failed' : 'cmd_as_text')];
     $text = ltrim($text, '/!^ ');
     if (mb_strlen($text) < 1) return [422, t('webchat_empty')];
     // the lines of the game, checked here as the script showed them (a message of more lines is refused whole)

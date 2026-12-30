@@ -1,5 +1,5 @@
 <?php
-// One button and one window for what can be changed about a map: "Suggest a change" for a player, "Change the map" for
+// One button and one window for what can be changed about a map: "Suggest a change" for a player, "Map settings" for
 // whoever decides some of it. The same wherever the map stands (its page, the window of the preview, the Map archive, the map
 // rotation) and whether anybody played it or not: the rotation, the kind of a map of Climb (coop, nade, normal, broken), and
 // the ways to its teleports and to a report. The choice of a player is a request (lib/requests.php); whoever may decide it does
@@ -16,7 +16,7 @@ function map_change_member(): bool
 function map_change_rotation_on(int $sid): bool
 {
     if (!rotation_ready($sid)) return false;
-    return rotation_can_add() || (map_change_member() && (community_set('req_rotation') || (community_set('req_unrotate') && social_ready('unrotate'))));
+    return rotation_can_add() || rotation_can_remove() || (map_change_member() && (community_set('req_rotation') || (community_set('req_unrotate') && social_ready('unrotate'))));
 }
 
 // may this visitor change the kind of a map of $sid or ask for it?
@@ -32,10 +32,10 @@ function map_change_on(int $sid): bool
     return $memo[$sid] ??= (is_admin() || map_change_member()) && (map_change_rotation_on($sid) || map_change_kinds_on($sid));
 }
 
-// the name of the button and of the window: whoever decides something there changes the map, the others suggest
+// the name of the button and of the window: whoever decides something there sets the map up, the others suggest
 function map_change_title(int $sid): string
 {
-    $decides = (rotation_ready($sid) && rotation_can_add()) || (coop_can_decide() && climb_marks_on($sid));
+    $decides = (rotation_ready($sid) && (rotation_can_add() || rotation_can_remove())) || (coop_can_decide() && climb_marks_on($sid));
     return t($decides ? 'mc_change' : 'mc_suggest');
 }
 
@@ -76,7 +76,7 @@ function map_change_choices(int $sid, string $name, ?bool $in, ?string $kind, ar
     $asked = requests_open_for($sid, [$name])[mb_strtolower($name, 'UTF-8')] ?? [];
     $offer = [];
     if ($in !== null) {
-        if ($in) $offer['unrotate'] = [is_admin(), $member && community_set('req_unrotate')];
+        if ($in) $offer['unrotate'] = [rotation_can_remove(), $member && community_set('req_unrotate')];
         else $offer['rotation'] = [rotation_can_add(), $member && community_set('req_rotation')];
     }
     if ($kind !== null) {
@@ -131,14 +131,14 @@ function map_change_refused(int $sid, string $name): array
 function map_change_do(int $sid, string $name, string $do, string $undo = ''): array
 {
     if ($undo !== '') {
-        if (!is_admin()) throw new CommunityRefusal(403, t('req_admin_only'));
+        if (!rotation_can_remove()) throw new CommunityRefusal(403, t('req_admin_only'));
         $dir = rotation_dir($sid);
         $job = $dir ? rotation_cancel($dir, $undo) : null;
         if ($job === null) throw new CommunityRefusal(409, t('mc_undo_late'));
         rotation_log($sid, ['what' => 'undo', 'map' => (string) ($job['name'] ?? '')]);
         return [t('mc_undone'), ''];
     }
-    if (($do === 'rotation' && rotation_can_add()) || ($do === 'unrotate' && is_admin())) {
+    if (($do === 'rotation' && rotation_can_add()) || ($do === 'unrotate' && rotation_can_remove())) {
         $map = request_map($sid, $do, $name);
         try {
             return $do === 'rotation' ? [t('rot_added', $map), rotation_add_map($sid, $map, request_actor())]
@@ -168,7 +168,7 @@ function map_change_do(int $sid, string $name, string $do, string $undo = ''): a
 // waits and for a number that is not of this map
 function map_change_result(int $sid, string $name, string $job): ?array
 {
-    if (preg_match('/^[a-f0-9]{32}$/D', $job) && rotation_can_add()) {
+    if (preg_match('/^[a-f0-9]{32}$/D', $job) && (rotation_can_add() || rotation_can_remove())) {
         $state = rotation_job_state((string) rotation_dir($sid), $job);
         return match ($state['status']) { 'ok' => ['ok', t('mc_done')], 'error' => ['bad', rotation_job_text($state)], default => null };
     }

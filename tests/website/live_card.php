@@ -32,6 +32,9 @@ function profile_hide_gen(): int { return 0; }
 function community_hidden_batch(int $sid, array $pids): array { return [7 => ['activity' => true], 8 => ['stats' => true]]; }
 function community_viewer(): ?array { return null; }
 function is_admin(): bool { return $GLOBALS['admin'] ?? false; }
+function mod_may(string $right): bool { return is_admin() || community_can_moderate(); }
+function page_script(string $file, ?callable $words = null): void { $GLOBALS['scripts'][$file] = true; }
+function webcmd_texts(): array { return []; }
 function accounts_by_old_name(array $sids, string $find, bool $exact = false): array { return $exact && $find === 'Before' ? [1 => [9 => 'Before']] : []; }
 function community_can_moderate(): bool { return $GLOBALS['moderates'] ?? false; }
 function community_here(): string { return 's=1'; }

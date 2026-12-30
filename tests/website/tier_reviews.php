@@ -7,6 +7,7 @@
 declare(strict_types=1);
 require __DIR__ . '/common.inc';
 require __DIR__ . '/../../website/lib/social.php';
+require __DIR__ . '/../../website/lib/rights.php';
 require __DIR__ . '/../../website/lib/tiers.php';
 
 final class CommunityRefusal extends RuntimeException

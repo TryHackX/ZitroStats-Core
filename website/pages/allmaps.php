@@ -39,6 +39,9 @@ function page_allmaps(array $group = []): void
     if ($kind !== '-' && ($kind === '' || !array_key_exists($kind, $kinds))) $kind = '';
     $sort = get_str('sort', 8);
     if (!in_array($sort, ALLMAPS_SORTS, true)) $sort = 'az';
+    // a random order to look around in; the button "Shuffle" asks for it whatever order the field says
+    if (get_str('draw', 3) === 'new') $sort = 'random';
+    $draw = $sort === 'random' ? draw_or_new(['sort' => 'random']) : 0;
     // of several servers: in the rotation of any of them, with statistics on any of them
     $rotations = array_filter(array_combine($group, array_map('allmaps_rotation', $group)), 'is_array');
     $rotation = $rotations ? array_replace(...array_values($rotations)) : null;
@@ -53,7 +56,7 @@ function page_allmaps(array $group = []): void
     $keys = [];
     foreach ($measures as $i => [$w, $h, $polys]) $keys[$i] = str_starts_with($sort, 'area') ? $w * $h : $polys;
     if (in_array($sort, ALLMAPS_RATING_SORTS, true)) $keys = allmaps_rating_keys($sid, $index, $sort);
-    $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort, $keys);
+    $found = allmaps_find($index, $q, $kind, $rotation, $rot, $profiles, $rec, $sort, $keys, $draw);
     // only the maps with published teleports or launch pads (lib/tele.php)
     $teleOn = tele_server_on($sid);
     $tele = $teleOn && get_str('tele', 1) === '1' ? '1' : '';
@@ -62,7 +65,9 @@ function page_allmaps(array $group = []): void
         $found = array_values(array_filter($found, static fn(int $i): bool => isset($marked[mb_strtolower($index['names'][$i], 'UTF-8')])));
     }
     [$off, $pages, $page, $per] = paging(count($found), get_int('page', 1), $settings['per_page']);
-    $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort, 'tele' => $tele];
+    $params = ['p' => 'allmaps', 'q' => $q, 'kind' => $kind, 'rot' => $rot, 'rec' => $rec, 'sort' => $sort === 'az' ? '' : $sort, 'tele' => $tele,
+        'draw' => $draw ?: ''];
+
 
     // the rotation's package form, as on the map rotation page: it posts there, its receipt comes back here
     // (the package of a server with shared map files goes to their lead, which holds its receipt)
@@ -114,7 +119,8 @@ function page_allmaps(array $group = []): void
     if ($teleOn) echo $select('tele', t('tl_badge'), ['' => t('tl_filter_any'), '1' => t('tl_filter_only')], $tele);
     echo $select('rec', t('allmaps_rec'), ['' => t('allmaps_rec_any'), 'yes' => t('allmaps_rec_yes'), 'no' => t('allmaps_rec_no')], $rec)
         . $select('sort', t('allmaps_sort'), array_combine(ALLMAPS_SORTS, array_map(static fn(string $s): string => t('allmaps_sort_' . $s), ALLMAPS_SORTS)), $sort)
-        . '<div class="allmaps-buttons"><button class="primary">' . site_icon('search') . ' ' . h(t('search')) . '</button>';
+        . '<div class="allmaps-buttons"><button class="primary">' . site_icon('search') . ' ' . h(t('search')) . '</button>'
+        . draw_button($draw > 0);
     if ($q !== '' || $kind !== '' || $rot !== '' || $rec !== '' || $sort !== 'az' || $tele !== '') {
         echo '<a class="btn" href="' . h(url(['p' => 'allmaps'])) . '">' . site_icon('reset') . ' ' . h(t('allmaps_clear')) . '</a>';
     }
@@ -210,6 +216,11 @@ function page_allmaps(array $group = []): void
             . '<p class="ml-bulk-help dim small">' . h(t('ml_select_help')) . '</p></div>';
     }
     echo '</div>' . pager($page, $pages, $params);
+    // under the maps too: whoever has looked at them all wants others
+    if ($draw) {
+        echo '<p class="allmaps-again"><a class="btn" href="' . h(url(['draw' => 'new'] + $params)) . '" rel="nofollow" title="' . h(t('allmaps_shuffle_hint')) . '">'
+            . site_icon('shuffle') . ' ' . h(t('allmaps_shuffle_again')) . '</a></p>';
+    }
     page_foot();
 }
 

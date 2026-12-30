@@ -12,6 +12,7 @@ require __DIR__ . '/../../website/lib/rotation.php';
 require __DIR__ . '/../../website/pages/map-packages.php';
 
 function cfg(string $key, $fallback = null) { return $fallback; }
+function mod_may(string $right): bool { return true; }
 function registered_servers(): array { return []; }
 function site_icon(string $key): string { return '<i class="' . $key . '"></i>'; }
 if (!function_exists('all_servers_view')) { function all_servers_view(): bool { return false; } }

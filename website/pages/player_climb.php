@@ -156,6 +156,9 @@ function player_climb_left(int $sid, int $id): array
     return $maps;
 }
 
+// how many of them stand on a page (their grid has 1, 2, 3, 4 or 6 columns, so every full page fills its rows)
+const CLIMB_TODO_PAGE = 12;
+
 function player_climb_todo(int $sid, int $id): void
 {
     $maps = player_climb_left($sid, $id);
@@ -164,13 +167,16 @@ function player_climb_todo(int $sid, int $id): void
         echo '<p class="dim">' . h(t(rotation_index($sid)['maps'] ? 'climb_todo_done' : 'climb_todo_done_all')) . '</p></section>';
         return;
     }
-    echo '<p class="dim">' . h(t('climb_todo_n', count($maps))) . '</p><ul class="todo-maps">';
-    foreach (array_slice($maps, 0, 12) as $m) {
+    [$off, $pages, $page, $per] = paging(count($maps), get_int('todopage', 1), CLIMB_TODO_PAGE);
+    echo '<p class="dim">' . h(t('climb_todo_n', count($maps))) . '</p><div class="todo-shelf"><ul class="todo-maps">';
+    foreach (array_slice($maps, $off, $per) as $m) {
         $tier = (int) $m['tier_used'];
-        echo '<li>' . map_link($m['map_name']) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span>' . ((int) $m['runs'] > 0
-            ? ' <small class="dim" title="' . h(climb_attempt_hint()) . '">' . h(t('finish_share')) . ' ' . climb_finish_share($m['finishes'], $m['runs']) . '</small>' : '') . '</li>';
+        $name = (string) $m['map_name'];
+        echo '<li>' . map_thumb_preview($name, 'xs', $sid) . '<span class="todo-map"><span class="todo-name">' . map_link($name) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier))
+            . '</span></span>' . ((int) $m['runs'] > 0 ? '<small class="dim" title="' . h(climb_attempt_hint()) . '">' . h(t('finish_share')) . ' '
+            . climb_finish_share($m['finishes'], $m['runs']) . '</small>' : '<small class="dim">' . h(t('climb_todo_new')) . '</small>') . '</span></li>';
     }
-    echo '</ul><p class="small dim">' . h(t('climb_todo_hint')) . '</p></section>';
+    echo '</ul></div>' . pager($page, $pages, ['p' => 'player', 'id' => $id], 'climb-todo', 'todopage') . '<p class="small dim">' . h(t('climb_todo_hint')) . '</p></section>';
 }
 
 // a player's climb: the points by mode and the records, every time (a click on a column's head sorts the

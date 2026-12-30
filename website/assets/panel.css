@@ -349,6 +349,16 @@ details[open] > summary.admin-side-label > .tab-count { display:none; }
 .cm-switches { display:grid; grid-template-columns:repeat(auto-fill, minmax(15rem, 1fr)); gap:.55rem 1.25rem; }
 .form .cm-switches label.check { align-items:flex-start; gap:.55rem; line-height:1.4; }
 .cm-switches label.check input { flex:none; margin:.15rem 0 0; }
+/* the rights of the moderators (lib/rights.php): one that needs another one stands under it, dim while that one is off */
+.cm-rights .cm-switches { grid-template-columns:repeat(auto-fill, minmax(min(100%, 21rem), 1fr)); gap:.35rem 1.5rem; }
+.cm-rights .cm-switches label { margin:0; padding:.4rem .55rem; border-radius:6px; font-size:.9375rem; }
+.cm-rights .cm-switches label.check:hover { background:var(--bg); }
+.cm-rights [name="mod_packs"] { accent-color:var(--accent-fill); }
+.cm-rights .cm-inline { display:flex; align-items:center; gap:.7rem; color:var(--ink); }
+.cm-rights .cm-inline input { width:5.5rem; min-width:0; }
+.cm-rights .cm-group:has([name="mod_packs"]:not(:checked)) [data-needs], .cm-rights .cm-group:has([name="mod_packs_yes"]:not(:checked)) [data-needs="mod_packs_yes"],
+.cm-rights .cm-group:has([name="mod_block"]:not(:checked)) [data-needs="mod_block"] { opacity:.5; }
+.cm-rights .cm-save { gap:.6rem; flex-direction:row-reverse; justify-content:flex-start; }
 .cm-fields { display:grid; grid-template-columns:repeat(auto-fill, minmax(11.5rem, 1fr)); gap:.85rem 1rem; align-items:end; }
 .cm-fields label { gap:.35rem; }
 .cm-fields label > span { line-height:1.3; }
@@ -724,3 +734,7 @@ tr.af-suspect td, tr.af-conf-mid td { background: rgba(199, 125, 0, .06); }
 .sys-preview { margin-top: 1rem; }
 .sys-lp-results { margin: .8rem 0 0; padding-left: 1.2rem; display: grid; gap: .5rem; }
 .af-cohorts td, .af-cohorts th { white-space: nowrap; }
+
+/* the commands of the game each server takes in the chat (pages/settings.php) */
+.cmd-state { display:grid; gap:.25rem; }
+.cmd-state ul { display:grid; gap:.15rem; margin:0; padding:0; list-style:none; }
