@@ -1,4 +1,4 @@
-# ZitroStats 7.32.1 - instrukcja instalacji i aktualizacji
+# ZitroStats 7.32.2 - instrukcja instalacji i aktualizacji
 
 [English guide](INSTALL.md)
 
@@ -377,6 +377,7 @@ Przejdź przez każdy wiersz, który podaje wersję nowszą niż Twoja obecna.
 | 7.31.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6): słowa, które Tab podpowiada na czacie strony, i wybór strony wyniku pochodzą z biblioteki, a starszy program rotacji nie przekazuje numeru strony. W komendach AntiFake Extended jedno i drugie działa od jego wersji 2.7.1. |
 | 7.32.0 | Zaktualizuj razem stronę, grę i program rotacji map (kroki 5 i 6) i wykonaj jeszcze raz `tools/community.sql` razem z uprawnieniami strony: dodaje tabelę moderatorów i adminów po SteamID. Moderatorzy logujący się przez Steam zachowują rolę i mają komendy z karty **Komendy adminów** także w grze, więc sprawdź jej przełączniki (po instalacji u moderatora wszystkie są wyłączone). Bez strony osoby i ich komendy wpisuje się w `[Rights]` w `settings.ini`. Z AntiFake w panelu uruchom ponownie `install.py antifake`: lista ostatnio odwiedzających znajduje teraz profil gracza bez Steama po komputerze, a jej program potrzebuje prawa do tego porównania. Komendy AntiFake Extended stosują te uprawnienia od jego wersji 2.8.0. |
 | 7.32.1 | Sama strona i instalator: z 7.32.0 zrób krok 5 dla strony, gry działają dalej. Skrypt może teraz uruchomić instalator bez pytań ([Instalacja ze skryptu](#instalacja-ze-skryptu)). |
+| 7.32.2 | Sama strona: z 7.32.0 albo 7.32.1 zrób krok 5 dla strony, gry działają dalej. |
 
 Każde nowe ustawienie ma wartość domyślną, więc stary `settings.ini` działa bez zmian. Opisuje je `settings.example.ini`; ten plik instalator odnawia.
 

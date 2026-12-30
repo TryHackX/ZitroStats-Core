@@ -1,4 +1,4 @@
-# ZitroStats 7.32.1 installation and upgrade guide
+# ZitroStats 7.32.2 installation and upgrade guide
 
 [Polska instrukcja](INSTALL-PL.md)
 
@@ -377,6 +377,7 @@ Go through every row that names a version newer than the one you have now.
 | 7.31.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6): the words Tab suggests in the chat of the website and the choice of a page come from the library, and an older worker does not pass the page on. For the commands of AntiFake Extended both need its version 2.7.1. |
 | 7.32.0 | Update the website, the game and the worker of the map rotation together (steps 5 and 6), and run `tools/community.sql` with the website's rights again: it adds the table of the moderators and admins by SteamID. Moderators who sign in with Steam keep their role and have the commands of the card **Commands of the admins** in the game too, so look at its switches (as installed all of them are off for moderators). Without a website, `[Rights]` in `settings.ini` names the people and their commands. With [AntiFake in the panel](#antifake-in-the-admin-panel) run `install.py antifake` again: the list of the last visitors finds the profile of a player without Steam by the computer from now on, and its worker needs the right to compare them. The commands of AntiFake Extended follow the rights from its version 2.8.0 on. |
 | 7.32.1 | The website and the installer alone: from 7.32.0 do step 5 for the website, the games go on. A script can run the installer without questions now ([Installing from a script](#installing-from-a-script)). |
+| 7.32.2 | The website alone: from 7.32.0 or 7.32.1 do step 5 for the website, the games go on. |
 
 New settings all have a default, so an old `settings.ini` works as it is. `settings.example.ini` describes them; the installer renews that file.
 

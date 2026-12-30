@@ -1702,7 +1702,9 @@ img.thumb.thumb-failed { opacity:.3; }
    the middle half of its button, so the free quarters are the room between them; --act: the size of the buttons */
 .map-acts { --act:1.6rem; flex:none; display:inline-flex; align-items:center; vertical-align:middle; }
 .map-acts :is(.fav-btn, .list-btn) { width:var(--act); height:var(--act); }
-td.mapname-cell > .map-acts { float:right; margin-left:.3rem; }
+/* the lists of maps: the heart and the "+" right after the name and on its line, as in .mapname */
+td.mapname-cell > .map-acts { margin-left:9px; }
+table.maps td.mapname-cell { white-space:nowrap; }
 .community-section h2 .dim { font-weight:400; font-size:.9em; }
 .community-chips { list-style:none; margin:0 0 .5rem; padding:0; display:grid; grid-template-columns:repeat(auto-fill, minmax(12rem, 1fr)); gap:.5rem; }
 .community-chips a { display:flex; align-items:center; gap:.5rem; padding:.35rem .5rem; border:1px solid var(--line); border-radius:.5rem; color:inherit; min-width:0; }
@@ -2044,7 +2046,8 @@ td.map-score .rating-wrap.compact { position:relative; }
   table.stack-sm td.thumbcell { position:absolute; top:.7rem; right:.85rem; width:auto; padding:0; }
   table.stack-sm tr:has(> td.thumbcell) td.cell-main { min-height:3rem; padding-inline-end:5.75rem; }
   /* the heart and the "+" of the lists follow the name */
-  table.stack-sm td.mapname-cell > .map-acts { float:none; margin-left:.2rem; }
+  table.stack-sm td.mapname-cell { white-space:normal; }
+  table.stack-sm td.mapname-cell > .map-acts { margin-left:.2rem; }
   /* in a card the heart and the mode follow the name */
   table.stack-sm td > .mapname { width:auto; }
   table.stack-sm .mapname-marks { margin-left:.15rem; padding-left:0; }
