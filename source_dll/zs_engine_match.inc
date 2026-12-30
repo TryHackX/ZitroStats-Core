@@ -276,6 +276,9 @@ begin
     { the map runs, whoever plays; LastPlayedTime follows the seconds played with the statistics
       on (SecondAccounting) }
     DB.Maps[M].LastLoadedTime := Now;
+    { a map an admin marked before anybody played it (ClimbDecisionMap) }
+    if DB.Maps[M].FirstPlayedTime <= 0 then
+      DB.Maps[M].FirstPlayedTime := Now;
     DB.TouchMap(M);
   end;
   LiveResetMatch(Live, GameTick);

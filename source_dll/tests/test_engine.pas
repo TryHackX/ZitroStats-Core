@@ -1472,6 +1472,11 @@ begin
       '"longest_bullet_flight_sec": 1.50, "longest_hit_m": 80.5, "avg_hit_dist_m": 25.0, "hit_dist_n": 4, "avg_hit_flight_sec": 0.50, ' +
       '"avg_kill_flight_sec": 0.50, "stance_shots": [10, 20, 0, 5], "stance_hits": [4, 5, 0, 1], ' +
       '"kit_pickups": {', ExportText) > 0);
+  { 7.29.0: the cross table, the duels and the weapons by map of the profile ([Matrix] over all the maps) }
+  Check('players.json: the weapons against the weapons of the others', (Pos(', "matchups": [["', ExportText) > 0) and
+    (Pos('], "rivals": [{"id": ', ExportText) > 0));
+  Check('players.json: a duel both ways, and the weapons by map', (Pos(', "damage_taken": ', ExportText) > Pos('"rivals": [', ExportText)) and
+    (Pos('], "map_weapons": {"', ExportText) > 0) and (Pos(', "names": [', ExportText) > Pos('"map_weapons": {', ExportText)));
   Check('!otherstats shows the kits picked up',
     Seen('Kits: Med 2, Nade 0, Cluster 1, Vest 1, Berserk 0, Predator 0, Flamer 0'));
   Check('!topby kits and medkits', Seen('Top by Kits > MedKits'));

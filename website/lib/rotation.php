@@ -64,6 +64,25 @@ function rotation_index(int $sid): array
     return $memo[$sid]=$index;
 }
 
+// The order the game goes through the rotation of $sid when it drew one of its own ([MapVote] ShuffleMapList): 'at' when it was
+// drawn, 'next' when the next one is due (0: not by the clock), 'places' [lower-case name => its places in it]. [] while the game
+// goes by the list as it stands, or when its host does not tell (a game or tools/map_rotation.py before 7.29.0).
+function rotation_game_order(int $sid): array
+{
+    static $memo=[];
+    if (isset($memo[$sid])) return $memo[$sid];
+    $dir=rotation_dir($sid);
+    $mode=game_setting_value($sid,'MapVote.ShuffleMapList');
+    if ($dir===null || $mode===null || $mode==='off' || !has_column('zs_server','data')) return $memo[$sid]=[];
+    $at=(int)val("SELECT JSON_EXTRACT(IF(JSON_VALID(data),data,'{}'),'$.maplist_random_at') FROM zs_server WHERE server_id=?",[$sid]);
+    $names=$at>0 ? (read_json_file($dir.'/order.json',[],4)['names'] ?? null) : null;
+    if (!is_array($names) || !$names) return $memo[$sid]=[];
+    $places=[];
+    foreach (array_values($names) as $i=>$name) if (is_string($name)) $places[mb_strtolower($name,'UTF-8')][]=$i+1;
+    $hours=$mode==='hours' ? (int)game_setting_value($sid,'MapVote.ShuffleHours') : 0;
+    return $memo[$sid]=['at'=>$at,'next'=>$hours>0 ? $at+$hours*3600 : 0,'places'=>$places];
+}
+
 // the name of a map as the rotation writes it, null when it is not in the rotation
 function rotation_map_name(int $sid,string $map): ?string
 {
@@ -103,17 +122,15 @@ const ROTATION_UNDO_SECONDS = 30;
 const ROTATION_LOG_MAX = 1048576;
 const ROTATION_LOG_KEEP = 4000;
 
-function rotation_button(int $sid,string $name,string $revision,bool $in): string
+// The admin's quick removal of a map of the rotation, in the rows of the list and at a report (everything else about a map:
+// lib/map_change.php). It asks in a large dialog (assets/app.js) and can be undone for a while; without the script the
+// browser asks, and the admin page lists the removals that still wait (with their "Restore")
+function rotation_button(int $sid,string $name): string
 {
-    // a removal asks in a large dialog (assets/app.js) and can be undone for a while; without the script the
-    // browser asks, and the admin page lists the removals that still wait (with their "Restore")
-    $server=registered_servers()[$sid]['name'] ?? '';
-    $ask=$in ? ' data-rotation-remove data-map="'.h($name).'" data-confirm="'.h(rotation_remove_question($sid,$name)).'"'
-        : ' data-rotation-add data-map="'.h($name).'" data-title="'.h(t('rot_add_title')).'" data-question="'.h(t('rot_add_question',$name,$server)).'" data-ok="'.h(t('rot_add')).'"';
-    return rotation_texts().'<form method="post" class="rotation-action"'.$ask.' action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
-        .'<input type="hidden" name="revision" value="'.h($revision).'"><input type="hidden" name="name" value="'.h($name).'">'
-        .'<button class="btn small" name="action" value="'.($in?'remove':'add').'">'.site_icon($in?'delete':'add').' '
-        .h($in?rot_label('Remove from rotation','Usuń z rotacji'):rot_label('Add to rotation','Dodaj do rotacji')).'</button></form>';
+    return rotation_texts().'<form method="post" class="rotation-action" data-rotation-remove data-confirm="'.h(rotation_remove_question($sid,$name)).'"'
+        .' action="'.h(url(['s'=>$sid,'p'=>'admin','a'=>'maplist'])).'">'.csrf_field()
+        .'<input type="hidden" name="revision" value="'.h(rotation_index($sid)['revision']).'"><input type="hidden" name="name" value="'.h($name).'">'
+        .'<button class="btn small" name="action" value="remove">'.site_icon('delete').' '.h(rot_label('Remove from rotation','Usuń z rotacji')).'</button></form>';
 }
 
 function rotation_remove_question(int $sid,string $name): string
@@ -134,7 +151,6 @@ function rotation_texts(): string
         .' data-ok="'.h(rot_label('Remove from rotation','Usuń z rotacji')).'" data-cancel="'.h(rot_label('Cancel','Anuluj')).'"'
         .' data-undo="'.h(rot_label('Restore (%d s)','Przywróć (%d s)')).'" data-removed="'.h(rot_label('Removed','Usunięto')).'"'
         .' data-restored="'.h(rot_label('Restored: the map stays in the rotation.','Przywrócono: mapa zostaje w rotacji.')).'"'
-        .' data-queued="'.h(rot_label('Queued','W kolejce')).'" data-added="'.h(t('allmaps_rot_in')).'" data-refused-add="'.h(t('rot_refused_add')).'"'
         // after the undo window the removal waits for the answer of the game host
         .' data-pending="'.h(t('rot_wait_host')).'" data-unconfirmed="'.h(t('rot_unconfirmed')).'" data-refused="'.h(t('rot_refused')).'"'
         .' data-failed="'.h(rot_label('Not done: %s','Nie udało się: %s')).'"></span>';
@@ -154,6 +170,26 @@ function rotation_pending_removals(string $dir): array
     }
     uasort($out,static fn($a,$b)=>$a['until']<=>$b['until']);
     return $out;
+}
+
+// the newest job of the inbox that adds $map to the rotation or takes it out: 'id', 'action' (add, remove) and 'until', the end
+// of the undo of a removal (0: none, or the game host has taken it); null without one
+function rotation_waiting(string $dir,string $map): ?array
+{
+    $found=null;
+    $newest=0;
+    $lower=mb_strtolower($map,'UTF-8');
+    foreach (array_merge((array)glob($dir.'/inbox/*.json'),(array)glob($dir.'/inbox/*.work')) as $file) {
+        if (!preg_match('~([a-f0-9]{32})\.(json|work)$~D',(string)$file,$m) || @filesize($file)>65536) continue;
+        $job=json_decode((string)@file_get_contents($file),true);
+        if (!is_array($job) || !in_array($job['action']??'',['add','remove'],true) || !is_string($job['name']??null)
+            || mb_strtolower($job['name'],'UTF-8')!==$lower) continue;
+        $at=(int)@filemtime($file);
+        if ($at<$newest) continue;
+        $newest=$at;
+        $found=['id'=>$m[1],'action'=>$job['action'],'until'=>$m[2]==='json' ? (int)($job['not_before']??0) : 0];
+    }
+    return $found;
 }
 
 // what became of job $id of the game host (tools/map_rotation.py), in the order a job lives:
@@ -460,10 +496,19 @@ function rotation_submissions_waiting(string $dir): int
     return count(array_filter(rotation_review_index($dir),static fn($r)=>$r[1]==='pending'));
 }
 
+// Who may send maps to $sid and how much. Servers with shared map files have one rule: the packages of all of them go to their
+// lead (map_files_upload_target), so its rule is the one that counts, is shown and is changed.
 function rotation_policy(int $sid): array
 {
-    return read_json_file(site_state_path('map-uploads-'.$sid.'.json'),[],8)
+    return read_json_file(site_state_path('map-uploads-'.map_files_upload_target($sid).'.json'),[],8)
         + ['group'=>'off','count'=>3,'period'=>1,'unit'=>'hours','size'=>12,'daily'=>32];
+}
+
+function rotation_policy_save(int $sid,array $policy): void
+{
+    $to=map_files_upload_target($sid);
+    write_site_file('map-uploads-'.$to.'.json',json_encode($policy,JSON_THROW_ON_ERROR));
+    rotation_log($to,['what'=>'policy','detail'=>$policy]);
 }
 
 function rotation_can_upload(array $policy): bool

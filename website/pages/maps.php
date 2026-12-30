@@ -20,7 +20,7 @@ function page_maps(): void
     if (!isset($tabs[$tab])) {
         $tab = server_mode()==='climb' || (server_mode()==='mixed' && $nClimb>0) ? 'climb' : 'all';
     }
-    echo '<h1>' . h(t('nav_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>';
+    echo page_title('<h1>' . h(t('nav_maps')) . ' <span class="dim">' . h(server_name()) . '</span></h1>', maps_ranks_link());
     map_list_tabs($tabs, $tab, t('maps_tab_' . $tab . '_help'));
     if ($tab === 'activity') {
         maps_activity_list();
@@ -30,6 +30,11 @@ function page_maps(): void
         maps_all_list($nAll);
     }
     page_foot();
+}
+
+function maps_ranks_link(): string
+{
+    return '<a class="btn small" href="' . h(url(['p' => 'mapranks'])) . '">' . site_icon('ranks') . ' ' . h(t('mr_title')) . '</a>';
 }
 
 function map_list_tabs(array $tabs, string $active, string $help = ''): void
@@ -152,7 +157,7 @@ function maps_climb_list(int $all): void
     $keep = ['t' => 'climb', 'kind' => $kind, 'tier' => $tier ?: '', 'pts' => $pts, 'tele' => $tele] + $sorting;
     $params = ['p' => 'maps', 'q' => $find] + $keep;
     echo '<div class="toolbar ml-toolbar">' . list_search('maps', $find, t('find_map'), $keep) . '<div class="filters">';
-    foreach (['' => t('all'), 'normal' => 'normal', 'nade' => 'nade', 'coop' => 'coop'] as $k => $label) {
+    foreach (['' => t('all'), 'normal' => climb_kind_word('normal'), 'nade' => climb_kind_word('nade'), 'coop' => climb_kind_word('coop')] as $k => $label) {
         echo '<a class="chip' . ($kind === $k ? ' on' : '') . '" href="' . h(url(['kind' => $k] + $params)) . '">' . h($label) . '</a>';
     }
     if ($ptsFilter) {
@@ -189,7 +194,7 @@ function maps_climb_list(int $all): void
             . tele_badge($teles[mb_strtolower($m['map_name'], 'UTF-8')] ?? null)
             . '<span class="cell-acts">' . community_list_heart($sid,$m['map_name'],$favs) . list_add_button($sid,$m['map_name']) . '</span></td>'
             . ($rated ? '<td class="map-score">'.map_list_stars($scores,$m['map_name'],[$sid],$mine).'</td>' : '')
-            . '<td>' . h($m['kind']) . '</td><td><span class="tier t' . $tier . '">'
+            . '<td>' . climb_kind_label((string) $m['kind'], true) . '</td><td><span class="tier t' . $tier . '">'
             . h(tier_name($tier)) . '</span>' . ((int) $m['tier'] === 0 && $tier > 0 ? ' <span class="dim" title="' . h(t('auto_tier'))
             . '">*</span>' : '') . '</td><td class="r">' . wr_cell((int) $m['pure_wr_ticks'], (int) $m['pure_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['pure'] ?? 0)
             . '</td>' . ($save ? '<td class="r">' . wr_cell((int) $m['save_wr_ticks'], (int) $m['save_wr_id'], $names,$records[mb_strtolower($m['map_name'])]['save'] ?? 0) . '</td>' : '')

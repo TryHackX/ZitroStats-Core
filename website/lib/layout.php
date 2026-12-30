@@ -42,8 +42,8 @@ function site_icon(string $key): string
         // AntiFake in the panel (pages/antifake.php) and the pages of the players (visitors, privacy)
         'af_overview'=>'fingerprint', 'af_players'=>'id-card', 'af_multi'=>'user-secret', 'af_activity'=>'route', 'af_system'=>'plug',
         'map_pin'=>'location-dot',
-        // the teleports and launch pads (lib/tele.php)
-        'tele'=>'route',
+        // the teleports and launch pads (lib/tele.php), a map passed with grenades
+        'tele'=>'route', 'nade'=>'bomb',
     ];
     return isset($icons[$key]) ? '<i class="fa-solid fa-'.$icons[$key].'" aria-hidden="true"></i>' : '';
 }

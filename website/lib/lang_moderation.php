@@ -21,6 +21,7 @@ return [
     'mod_tick' => ['I confirm', 'Potwierdzam'],
     'mod_tab_requests' => ['Requests', 'Prośby'],
     'log_rotation_add' => ['added a map to the rotation', 'dodano mapę do rotacji'],
+    'log_map_kind' => ['changed the kind of a map', 'zmieniono rodzaj mapy'],
     'log_request_ok' => ['approved a request', 'zatwierdzono prośbę'],
     'log_request_no' => ['rejected a request', 'odrzucono prośbę'],
     'mod_free_hold' => ['Ratings count at once: nobody has to approve them. Only a suspicious series is held for a check: %1$d ratings within %2$d min or %3$d within %4$d h, at least %5$d%% of them the same score. It waits under Suspicious until a moderator approves or hides it.',

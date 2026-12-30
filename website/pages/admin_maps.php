@@ -15,7 +15,7 @@ function admin_maps(): void
         page_foot();
         return;
     }
-    echo requests_admin_note($sid, 'coop');
+    echo requests_admin_note($sid, 'marks');
     // which maps give points, and the three ways to mark many at once
     echo climb_ranked_admin_card($sid);
     $points = climb_ranked_ready();
@@ -40,7 +40,7 @@ function admin_maps(): void
         . ($points ? ', ranked, scores' : '') . " FROM zs_climb_maps WHERE $where "
         . 'ORDER BY '.table_order_sql($order,$columns,'map_name').' LIMIT ?, ?', array_merge($args, [$off, $per]));
     $refs=[];
-    $asked = requests_open_for($sid, 'coop', array_column($maps, 'map_name'));
+    $asked = requests_open_for($sid, array_column($maps, 'map_name'));
     // the players' difficulty of these maps (lib/tiers.php)
     $tierVotes = tier_votes_on($sid) ? tier_votes_many($sid, array_column($maps, 'map_name')) : null;
     if ($maps && has_column('zs_climb_times','approved_ticks')) {
@@ -91,10 +91,16 @@ function admin_maps(): void
         echo '</select></td><td class="dim">' . ((int) $m['tier_suggested'] > 0 ? h((int) $m['tier_suggested'] . ' ' . tier_name((int) $m['tier_suggested']))
             : '-') . '</td>' . ($tierVotes !== null ? admin_tier_cell($m, $tierVotes, $busy) : '') . '<td><select aria-label="'.h(t('kind').' · '.$m['map_name']).'" name="kind[' . $key . ']">';
         // broken: not playable, the random map votes of the game skip it
-        foreach (['normal', 'nade', 'coop', 'broken'] as $k) {
-            echo '<option' . ($k === $m['kind'] ? ' selected' : '') . '>' . $k . '</option>';
+        foreach (CLIMB_KINDS as $k) {
+            echo '<option value="' . $k . '"' . ($k === $m['kind'] ? ' selected' : '') . '>' . h(climb_kind_word($k)) . '</option>';
         }
-        echo '</select></td>';
+        echo '</select>';
+        // the kinds the players ask for
+        foreach (array_intersect_key($asked[mb_strtolower($m['map_name'], 'UTF-8')] ?? [], array_flip(REQUEST_MARKS)) as $k => $r) {
+            if ($k !== $m['kind']) echo '<div class="kind-asked"><span class="badge warn" title="' . h(t('req_mark_asked_hint')) . '">' . site_icon(request_icon($k)) . ' '
+                . h(t('req_mark_asked', climb_kind_word($k), $r['votes'])) . '</span></div>';
+        }
+        echo '</td>';
         // marked as a map that gives points (RankedMaps = marked); "gives none" when it gives none now
         if ($points) {
             echo '<td><select aria-label="' . h(t('pts_col') . ' · ' . $m['map_name']) . '" name="ranked[' . $key . ']">'
@@ -104,9 +110,7 @@ function admin_maps(): void
         }
         echo '<td><input class="num" aria-label="'.h(t('min_time').' · '.$m['map_name']).'" name="min[' . $key . ']" value="' . h(rtrim(rtrim(number_format((int) $m['min_ticks'] / 60, 2,
             '.', ''), '0'), '.')) . '" inputmode="decimal" maxlength="8"> s'.$reference.'</td><td class="r">' . fmt_num($m['runs']) . '</td><td class="r">'
-            . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '')
-            . (isset($asked[mb_strtolower($m['map_name'], 'UTF-8')]) && $m['kind'] !== 'coop' ? ' <span class="badge warn" title="' . h(t('req_coop_asked_hint')) . '">'
-                . site_icon('teams') . ' ' . h(t('req_coop_asked', $asked[mb_strtolower($m['map_name'], 'UTF-8')]['votes'])) . '</span>' : '') . '</td></tr>';
+            . (int) $m['pure_finishers'] . '</td><td>' . ($busy ? '<span class="badge info">' . h(t('adm_sent')) . '</span>' : '') . '</td></tr>';
     }
     echo '</tbody></table></div><div class="pad"><button class="primary" type="submit">' . site_icon('save') . h(t('adm_save_maps')) . '</button> <span class="dim small">'
         . h(t('adm_maps_how')) . '</span></div></form>' . pager($page, $pages, $params) . '</section>';
@@ -245,10 +249,10 @@ function admin_save_maps(): void
             insert_decision(0, 'tier', '', $map, (string) $tier);
             $sent++;
         }
-        if (in_array($kind, ['normal', 'nade', 'coop', 'broken'], true) && $kind !== (string) ($_POST['old_kind'][$key] ?? '')) {
+        if (in_array($kind, CLIMB_KINDS, true) && $kind !== (string) ($_POST['old_kind'][$key] ?? '')) {
             insert_decision(0, 'kind', '', $map, $kind);
-            // the players who asked for coop hear of it (lib/requests.php)
-            if ($kind === 'coop') requests_close_for(server_id(), 'coop', $map, request_actor(), 'd' . (int) db()->lastInsertId());
+            // the players who asked for this kind hear of it (lib/requests.php)
+            if (request_is_mark($kind)) requests_close_for(server_id(), $kind, $map, request_actor(), 'd' . (int) db()->lastInsertId());
             $sent++;
         }
         if (preg_match('/^\d{1,5}(\.\d{1,3})?$/', $min) && (int) round((float) $min * 60) !== (int) ($_POST['old_min'][$key] ?? -1)) {

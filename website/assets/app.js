@@ -317,8 +317,6 @@ function placeNote(note, at, host) {
 
 // "Remove from rotation" (lib/rotation.php): asked in a large dialog, then sent; the button turns into
 // "Restore (30 s)" that cancels the removal until the game host takes it (pages/maplist.php, action undo).
-// "Add to rotation" and a player's request (lib/requests.php) ask too, then the button becomes a badge.
-// The forms are found when sent: the ones of the preview's dialog (p=maptools) come later than the page.
 function setupRotationRemovals() {
   // the waiting removals listed on the admin page count their seconds down, from the ones left when the server drew the page
   document.querySelectorAll('.rotation-pending [data-left]').forEach(function (note) {
@@ -341,19 +339,10 @@ function setupRotationRemovals() {
       .then(function (r) { return readAnswer(r, function (j) { return j[needs]; }); });
   }
   // What became of $job of the game host (lib/rotation.php rotation_job_state), asked for two minutes: tell(status, words) with
-  // 'ok', 'error' (its words) or 'gone' (cancelled), and '' when no answer came. The panel is asked with a link; a moderator's
-  // form is one of the members' page, which takes a form only
+  // 'ok', 'error' (its words) or 'gone' (cancelled), and '' when no answer came
   function follow(form, job, tell) {
     var tries = 0, address = new URL(target(form)), options = {headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'};
-    if (form.elements.op) {
-      options.method = 'POST';
-      options.body = new FormData();
-      options.body.set('csrf', form.elements.csrf.value);
-      options.body.set('op', 'rotation_state');
-      options.body.set('job', job);
-    } else {
-      address.searchParams.set('job', job);
-    }
+    address.searchParams.set('job', job);
     function ask() {
       fetch(address.href, options).then(function (r) { return r.ok ? r.json() : null; }).then(function (j) {
         var status = j && j.status;
@@ -366,91 +355,22 @@ function setupRotationRemovals() {
   }
   document.addEventListener('submit', function (e) {
     var form = e.target, T = words();
-    if (!form.matches) return;
-    if (form.matches('form[data-rotation-remove]')) {
-      var button = form.querySelector('button[value=remove]');
-      if (!button) return;
-      e.preventDefault();
-      if (button.disabled) return;
-      askDialog({title: T.title, text: form.dataset.confirm, ok: T.ok, cancel: T.cancel, danger: true}).then(function (yes) {
-        if (!yes) return;
-        button.disabled = true;
-        var body = new FormData(form);
-        body.set('action', 'remove');
-        send(target(form), body, 'job').then(function (answer) { countdown(form, button, answer); }).catch(function (problem) {
-          button.disabled = false;
-          toast(fill(T.failed, failWords(problem)), true, button);
-        });
+    if (!form.matches || !form.matches('form[data-rotation-remove]')) return;
+    var button = form.querySelector('button[value=remove]');
+    if (!button) return;
+    e.preventDefault();
+    if (button.disabled) return;
+    askDialog({title: T.title, text: form.dataset.confirm, ok: T.ok, cancel: T.cancel, danger: true}).then(function (yes) {
+      if (!yes) return;
+      button.disabled = true;
+      var body = new FormData(form);
+      body.set('action', 'remove');
+      send(target(form), body, 'job').then(function (answer) { countdown(form, button, answer); }).catch(function (problem) {
+        button.disabled = false;
+        toast(fill(T.failed, failWords(problem)), true, button);
       });
-    } else if (form.matches('form[data-rotation-add]')) {
-      // "Add to rotation" (an admin, a moderator: a card of All maps, a map's page, the preview)
-      var add = form.querySelector('button[value=add]');
-      if (!add) return;
-      e.preventDefault();
-      if (add.disabled) return;
-      askDialog({title: form.dataset.title, text: form.dataset.question, ok: form.dataset.ok, cancel: T.cancel}).then(function (yes) {
-        if (!yes) return;
-        add.disabled = true;
-        var body = new FormData(form);
-        body.set('action', 'add');
-        send(target(form), body, 'job').then(function (answer) {
-          var queued = document.createElement('span'), mine = null, badges = [];
-          queued.className = 'badge info rotation-queued';
-          queued.textContent = T.queued || answer.message || '';
-          sameForms(form, 'form[data-rotation-add]').forEach(function (f) {
-            var copy = queued.cloneNode(true);
-            f.replaceWith(copy);
-            badges.push(copy);
-            if (f === form) mine = copy;
-          });
-          if (mine) mine.setAttribute('role', 'status');
-          toast(answer.message || T.queued, false, mine);
-          // the badges say what the game host made of it; a refusal is said beside them too
-          follow(form, answer.job, function (status, words) {
-            var text = status === 'ok' ? T.added : status === 'error' ? fill(T.refusedAdd, words) : T.unconfirmed;
-            badges.forEach(function (badge) {
-              badge.className = 'badge rotation-queued ' + (status === 'ok' ? 'ok' : status === 'error' ? 'bad' : 'info');
-              badge.textContent = text || '';
-            });
-            if (status === 'error') toast(text, true, mine);
-          });
-        }).catch(function (problem) {
-          add.disabled = false;
-          toast(fill(T.failed, failWords(problem)), true, add);
-        });
-      });
-    } else if (form.matches('form[data-request]')) {
-      // a player asks for the rotation or for coop, or supports the request of others
-      var ask = form.querySelector('button[type=submit]');
-      e.preventDefault();
-      if (!ask || ask.disabled) return;
-      askDialog({title: form.dataset.title, text: form.dataset.question, ok: form.dataset.ok, cancel: T.cancel}).then(function (yes) {
-        if (!yes) return;
-        ask.disabled = true;
-        send(target(form), new FormData(form), 'badge').then(function (answer) {
-          var badge = document.createElement('template'), mine = null;
-          badge.innerHTML = answer.badge;
-          sameForms(form, 'form[data-request]').forEach(function (f) {
-            var copy = badge.content.cloneNode(true), first = copy.firstElementChild;
-            f.replaceWith(copy);
-            if (f === form) mine = first;
-          });
-          toast(answer.message || '', false, mine);
-        }).catch(function (problem) {
-          ask.disabled = false;
-          toast(failWords(problem), true, ask);
-        });
-      });
-    }
-  });
-  // the forms of the same map (and kind) on the page: a card, the map's page and the preview follow one answer
-  function sameForms(form, selector) {
-    var map = (form.dataset.map || '').toLowerCase(), kind = form.elements.kind ? form.elements.kind.value : '';
-    return Array.prototype.filter.call(document.querySelectorAll(selector), function (f) {
-      return f === form || ((f.dataset.map || '').toLowerCase() === map && f.getAttribute('action') === form.getAttribute('action')
-        && (f.elements.kind ? f.elements.kind.value : '') === kind);
     });
-  }
+  });
   function countdown(form, button, answer) {
     var T = words();
     var undo = document.createElement('button'), end = Date.now() + (Number(answer.seconds) || 30) * 1000, timer;
@@ -516,6 +436,158 @@ function setupRotationRemovals() {
     undo.focus();
   }
 }
+// "Suggest a change" / "Change the map" (lib/map_change.php): the page of the link as a window over this one, the same from the
+// page of a map, its preview, the Map archive and the map rotation. The form is sent from here and the window drawn again with
+// the answer; while something is on its way to the game server it is asked for again, two minutes at most
+function setupMapChange() {
+  document.addEventListener('click', function (e) {
+    var link = e.target instanceof Element ? e.target.closest('a[data-map-change]') : null;
+    if (!link || e.defaultPrevented || e.button !== 0 || e.ctrlKey || e.metaKey || e.shiftKey || e.altKey) return;
+    var dialog = document.createElement('dialog');
+    if (typeof dialog.showModal !== 'function') return;
+    e.preventDefault();
+    open(dialog, link);
+  });
+  // what follows a choice and the word of the button go with it (also on the page of its own)
+  document.addEventListener('change', function (e) {
+    var form = e.target.form;
+    if (form && form.matches('form[data-mc]') && e.target.name === 'do') follows(form);
+  });
+  function follows(form) {
+    var foot = form.querySelector('.mc-foot'), chosen = form.querySelector('input[name=do]:checked');
+    if (!foot) return;
+    var words = chosen && JSON.parse(foot.dataset.ways)[chosen.value], button = foot.querySelector('button');
+    button.disabled = !words;
+    if (!words) return;
+    foot.querySelector('p').textContent = words[0];
+    button.textContent = words[1];
+  }
+  function open(dialog, link) {
+    var head = document.createElement('header'), title = document.createElement('h2'), close = document.createElement('button');
+    var body = document.createElement('div'), wait = document.createElement('p');
+    var job = '', tries = 0, later = 0, clock = 0, drawn = '';
+    dialog.className = 'mc-dialog';
+    dialog.setAttribute('aria-labelledby', title.id = 'mc-title');
+    title.textContent = link.title || link.querySelector('span').textContent;
+    close.type = 'button';
+    close.className = 'mc-close';
+    close.setAttribute('aria-label', link.dataset.close);
+    close.innerHTML = '<i class="fa-solid fa-xmark" aria-hidden="true"></i>';
+    close.addEventListener('click', function () { dialog.close(); });
+    body.className = 'mc-body';
+    wait.className = 'dim';
+    wait.textContent = link.dataset.loading;
+    body.append(wait);
+    head.append(title, close);
+    dialog.append(head, body);
+    document.body.append(dialog);
+    outsideClose(dialog, function () { dialog.close(); });
+    dialog.addEventListener('close', function () {
+      clearTimeout(later);
+      clearInterval(clock);
+      dialog.remove();
+      if (link.isConnected) link.focus({preventScroll: true});
+    }, {once: true});
+    dialog.showModal();
+    ask(link.href).then(draw).catch(function (problem) { wait.className = 'note bad'; wait.textContent = failWords(problem); });
+
+    function ask(address, data) {
+      return fetch(address, {method: data ? 'POST' : 'GET', body: data, headers: {Accept: 'application/json'}, credentials: 'same-origin', cache: 'no-store'})
+        .then(function (r) { return readAnswer(r, function (j) { return typeof j.html === 'string'; }); });
+    }
+    function draw(j) {
+      if (!dialog.open) return;
+      title.textContent = j.title;
+      count(j.count);
+      if (j.html !== drawn) {
+        // the choice, the words over it and the focus stay when the window is only looked at again
+        var chosen = j.fresh ? null : body.querySelector('input[name=do]:checked');
+        var said = body.querySelector('.mc-say'), at = body.contains(document.activeElement);
+        body.innerHTML = drawn = j.html;
+        var form = body.querySelector('form[data-mc]'), same = chosen && body.querySelector('input[name=do][value="' + chosen.value + '"]');
+        if (said && !j.fresh && !body.querySelector('.mc-say')) form.before(said);
+        if (same) same.checked = true;
+        follows(form);
+        if (at) (same || close).focus({preventScroll: true});
+        countdown();
+      }
+      clearTimeout(later);
+      if (j.wait && ++tries < 40) {
+        later = setTimeout(function () {
+          var address = new URL(link.href);
+          address.searchParams.set('job', job);
+          ask(address.href).then(draw).catch(function () { draw({title: title.textContent, html: drawn, wait: true}); });
+        }, 3000);
+      }
+    }
+    // the seconds left on "Restore"
+    function countdown() {
+      clearInterval(clock);
+      var button = body.querySelector('[data-mc-left]');
+      if (!button) return;
+      var end = Date.now() + Number(button.dataset.mcLeft) * 1000;
+      clock = setInterval(function () {
+        var left = Math.ceil((end - Date.now()) / 1000);
+        if (left > 0) { button.querySelector('span').textContent = button.dataset.text.replace('%d', left); return; }
+        clearInterval(clock);
+        button.disabled = true;
+      }, 250);
+    }
+    // the open requests on the buttons of this map
+    function count(n) {
+      var here = new URL(link.href).searchParams;
+      if (n === undefined) return;
+      document.querySelectorAll('a[data-map-change]').forEach(function (a) {
+        var to = new URL(a.href).searchParams, mark = a.querySelector('.mc-count');
+        if (!mark || to.get('s') !== here.get('s') || to.get('map') !== here.get('map')) return;
+        mark.textContent = n;
+        mark.hidden = !n;
+      });
+    }
+    function say(words) {
+      body.querySelectorAll('.mc-say').forEach(function (old) { old.remove(); });
+      var note = document.createElement('p');
+      note.className = 'note bad mc-say';
+      note.setAttribute('role', 'alert');
+      note.textContent = words;
+      body.querySelector('form[data-mc]').before(note);
+      note.scrollIntoView({block: 'nearest'});
+    }
+    body.addEventListener('submit', function (e) {
+      var form = e.target, button = e.submitter, data = new FormData(form);
+      e.preventDefault();
+      if (form.classList.contains('busy')) return;
+      if (button && button.name) data.set(button.name, button.value);
+      form.classList.add('busy');
+      clearTimeout(later);
+      ask(form.action, data).then(function (j) {
+        job = j.job || '';
+        tries = 0;
+        drawn = '';
+        j.fresh = true;
+        draw(j);
+        body.scrollTop = 0;
+      }).catch(function (problem) {
+        form.classList.remove('busy');
+        say(failWords(problem));
+      });
+    });
+    // a way to the page of the map: it may be the one under the window
+    body.addEventListener('click', function (e) {
+      if (e.target.closest('.mc-more a')) setTimeout(function () { document.querySelectorAll('dialog[open]').forEach(function (d) { d.close(); }); }, 0);
+    });
+  }
+}
+// an address with the name of a folded box opens it (#report under a map)
+function openFolded() {
+  var box = location.hash.length > 1 ? document.getElementById(location.hash.slice(1)) : null;
+  if (!box || box.tagName !== 'DETAILS') return;
+  box.open = true;
+  box.scrollIntoView({block: 'start'});
+}
+window.addEventListener('hashchange', openFolded);
+openFolded();
+
 // A picture of a map the server is still drawing (503 while two others are drawn, pages/api.php) is asked
 // for again a few times, with a growing pause; one that never comes shows its frame faded.
 function setupThumbRetries() {
@@ -785,6 +857,7 @@ document.addEventListener('DOMContentLoaded', function () {
     });
   });
   setupRotationRemovals();
+  setupMapChange();
   // A live card (the card of a server and the presence of a player, lib/server_live.php) asks for itself every 7 seconds and is
   // changed part by part, so the words typed into the chat, the focus and the place in the chat stay
   document.querySelectorAll('[data-live-url]').forEach(function (liveCard) {
@@ -1141,8 +1214,6 @@ document.addEventListener('click', function (event) {
         if (!j || typeof j.html !== 'string' || !dialog.open) return;
         const box = document.createElement('template');
         box.innerHTML = j.html;
-        // the words of the rotation's dialogs are on the page once
-        if (document.getElementById('rotation-texts')) box.content.querySelectorAll('#rotation-texts').forEach(e => e.remove());
         tools.append(box.content);
         setupRatings(tools);
       })
@@ -2754,7 +2825,7 @@ function setupTeleEditor() {
     }
   };
   button.addEventListener('click', start);
-  if (button.dataset.teleRequest || teleLeftOpen(button)) start();
+  if (button.dataset.teleRequest || button.hasAttribute('data-tele-start') || teleLeftOpen(button)) start();
 }
 setupTeleEditor();
 

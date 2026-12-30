@@ -437,6 +437,28 @@ class RotationTests(unittest.TestCase):
         self.assertFalse(left.exists())
         self.assertEqual([bool(self.answer(n)) for n in (1,2,3)],[False,True,True])
 
+    def test_the_random_order_of_the_game_goes_to_the_website(self):
+        told=self.state/'order.json'
+        self.loop(1)
+        self.assertFalse(told.exists())
+        drawn=self.root/'mapslist_random.txt'
+        drawn.write_bytes(b'second\r\nbase\r\nthird\r\n')
+        os.utime(drawn,(1000,1000))
+        self.loop(1)
+        first=json.loads(told.read_text(encoding='utf8'))
+        self.assertEqual((first['names'],first['at']),(['second','base','third'],1000))
+        # the same worker writes it again only when the game draws anew, and takes it away with the file
+        self.worker.order()
+        told.write_text('{}')
+        self.worker.order()
+        self.assertEqual(told.read_text(),'{}')
+        drawn.write_bytes(b'base\nsecond\n')
+        self.worker.order()
+        self.assertEqual(json.loads(told.read_text(encoding='utf8'))['names'],['base','second'])
+        drawn.unlink()
+        self.worker.order()
+        self.assertFalse(told.exists())
+
     def test_names_with_characters_nobody_sees(self):
         for char in '\x85\x9f\u200e\u200f\u2028\u2029\u202e\u2066\u2069':
             self.assertFalse(component('x'+char+'y'),ascii(char))

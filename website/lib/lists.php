@@ -539,22 +539,56 @@ function lists_forget(array $lists): void
 // counters never touch `updated`, which tells the game that the lists changed.
 function list_hit(array $l, string $kind): void
 {
-    if (!in_array($kind, ['view', 'download'], true) || !social_ready('lists') || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET' || list_own($l)) return;
+    if (list_own($l) || !list_hit_new((int) $l['id'], $kind)) return;
+    list_hit_count('UPDATE zs_web_lists SET ' . ($kind === 'view' ? 'views=views+1' : 'downloads=downloads+1') . ' WHERE id=?', [(int) $l['id']]);
+}
+
+// the same for the automatic list of a server, its rotation (its page and the ZIP and TXT of all of it)
+function rotation_hit(int $sid, string $kind): void
+{
+    if (!has_table('zs_web_rotation_stats') || !list_hit_new(4294967295 - $sid, $kind)) return;
+    $column = $kind === 'view' ? 'views' : 'downloads';
+    list_hit_count("INSERT INTO zs_web_rotation_stats (server_id, $column) VALUES (?, 1) ON DUPLICATE KEY UPDATE $column = $column + 1", [$sid]);
+}
+
+// the counters of the automatic lists of $sids for list_stats (no hearts: nobody pins one)
+function rotation_hits(array $sids): array
+{
+    $out = [];
+    foreach ($sids as $sid) $out[(int) $sid] = ['server_id' => (int) $sid, 'pins' => null, 'views' => 0, 'downloads' => 0];
+    if (!$out || !has_table('zs_web_rotation_stats')) return $out;
+    foreach (rows('SELECT server_id, views, downloads FROM zs_web_rotation_stats WHERE server_id IN (' . implode(',', array_keys($out)) . ')') as $r)
+        $out[(int) $r['server_id']] = ['views' => (int) $r['views'], 'downloads' => (int) $r['downloads']] + $out[(int) $r['server_id']];
+    return $out;
+}
+
+function list_hit_count(string $sql, array $args): void
+{
+    try {
+        q($sql, $args);
+    } catch (Throwable $e) {
+        error_log('ZitroStats website: the counter of a list: ' . $e->getMessage());
+    }
+}
+
+// the first view or download of the list $id by this visitor today?
+function list_hit_new(int $id, string $kind): bool
+{
+    if (!in_array($kind, ['view', 'download'], true) || !social_ready('lists') || ($_SERVER['REQUEST_METHOD'] ?? '') !== 'GET') return false;
     $agent = (string) ($_SERVER['HTTP_USER_AGENT'] ?? '');
-    if ($agent === '' || preg_match('/bot|crawl|spider|slurp|preview|facebookexternalhit|headless|curl|wget|python|httpclient|okhttp/i', $agent)) return;
+    if ($agent === '' || preg_match('/bot|crawl|spider|slurp|preview|facebookexternalhit|headless|curl|wget|python|httpclient|okhttp/i', $agent)) return false;
     foreach (['HTTP_SEC_PURPOSE', 'HTTP_PURPOSE', 'HTTP_X_PURPOSE', 'HTTP_X_MOZ'] as $header) {
-        if (preg_match('/prefetch|prerender|preview/i', (string) ($_SERVER[$header] ?? ''))) return;
+        if (preg_match('/prefetch|prerender|preview/i', (string) ($_SERVER[$header] ?? ''))) return false;
     }
     $day = intdiv(time(), 86400);
     $viewer = community_viewer();
     $who = $viewer !== null ? "member\0" . $viewer['owner'] : "network\0" . community_network();
-    $digest = substr(hash_hmac('sha256', "list-hit-v1\0" . $day . "\0" . $kind . "\0" . (int) $l['id'] . "\0" . $who, rating_key()), 0, 24);
+    $digest = substr(hash_hmac('sha256', "list-hit-v1\0" . $day . "\0" . $kind . "\0" . $id . "\0" . $who, rating_key()), 0, 24);
     try {
-        if (q('INSERT IGNORE INTO zs_web_list_hits (list_id, kind, day, who) VALUES (?, ?, ?, UNHEX(?))', [(int) $l['id'], $kind, $day, $digest])->rowCount() === 1) {
-            q('UPDATE zs_web_lists SET ' . ($kind === 'view' ? 'views=views+1' : 'downloads=downloads+1') . ' WHERE id=?', [(int) $l['id']]);
-        }
+        return q('INSERT IGNORE INTO zs_web_list_hits (list_id, kind, day, who) VALUES (?, ?, ?, UNHEX(?))', [$id, $kind, $day, $digest])->rowCount() === 1;
     } catch (Throwable $e) {
         error_log('ZitroStats website: the counter of a list: ' . $e->getMessage());
+        return false;
     }
 }
 
@@ -721,7 +755,7 @@ function list_stats(array $l, bool $page = false): string
             . rating_stars($mean) . '<span class="ml-stat-n">' . h(rating_value($mean / 2)) . '</span><small>(' . fmt_num($n) . ')</small></span></span>';
     }
     $counters = [
-        ['heart', 'hearts', (int) $l['pins'], t('ml_stat_hearts'), t('ml_hearts_word'), community_counter_visible()],
+        ['heart', 'hearts', (int) $l['pins'], t('ml_stat_hearts'), t('ml_hearts_word'), isset($l['pins']) && community_counter_visible()],
         ['review', 'views', (int) ($l['views'] ?? 0), t('ml_stat_views'), count_word((int) ($l['views'] ?? 0), 'view', 'views', 'wyświetlenie', 'wyświetlenia', 'wyświetleń'), social_ready('lists')],
         ['download', 'downloads', (int) ($l['downloads'] ?? 0), t('ml_stat_downloads'), count_word((int) ($l['downloads'] ?? 0), 'download', 'downloads', 'pobranie', 'pobrania', 'pobrań'), social_ready('lists')],
     ];
@@ -809,6 +843,7 @@ function list_cover(array $names, int $items, int $sid): array
 function lists_rotation_cards(array $sids, string $q = '', string $map = ''): array
 {
     $out = [];
+    $hits = rotation_hits($sids);
     foreach ($sids as $sid) {
         ['maps'=>$maps, 'count'=>$count] = rotation_index((int) $sid);
         $title = t('ml_server_now', registered_servers()[$sid]['name']);
@@ -818,8 +853,10 @@ function lists_rotation_cards(array $sids, string $q = '', string $map = ''): ar
         $out[] = '<li class="card ml-card"><a class="ml-card-pic' . ($attrs !== '' ? ' ml-cover' : '') . '" href="' . $href . '" tabindex="-1" aria-hidden="true"' . $attrs . '>' . $cover . '</a>'
             . '<div class="ml-card-body"><h3 class="ml-card-title"><a href="' . $href . '">' . h($title) . '</a></h3>'
             . '<p class="ml-card-meta dim small"><span class="nowrap">' . h(lists_count_text('maps', $count)) . '</span> · <span class="nowrap">' . h(t('ml_server_fresh')) . '</span></p>'
-            . '<p class="ml-card-badges">' . list_official_badge() . '</p><p class="ml-card-ways">' . rotation_zip_button((int) $sid, true)
-            . '<a class="btn small" rel="nofollow" href="' . h(url(['s'=>$sid, 'p'=>'maplist', 'download'=>'txt'])) . '">' . site_icon('file') . ' TXT</a></p></div></li>';
+            . (($stats = list_stats($hits[(int) $sid])) !== '' ? '<p class="ml-card-stats small">' . $stats . '</p>' : '')
+            . '<p class="ml-card-badges">' . list_official_badge() . '</p>'
+            . '<p class="ml-card-ways"><a class="btn small" rel="nofollow" href="' . h(url(['s'=>$sid, 'p'=>'maplist', 'download'=>'txt'])) . '">' . site_icon('file') . ' TXT</a>'
+            . rotation_zip_button((int) $sid, true) . '</p></div></li>';
     }
     return $out;
 }

@@ -3,6 +3,7 @@
 declare(strict_types=1);
 
 require_once __DIR__ . '/server.php';
+require_once __DIR__ . '/../lib/player_names.php';
 
 function page_players(): void
 {
@@ -107,6 +108,8 @@ function stats_table(array $cols, array $rows, int $off, string $sort, bool $asc
     $cards = [];
     if ($stack !== null) foreach (STAT_CARDS as $group=>$keys) $cards += array_fill_keys($keys,$group);
     $combined = all_servers_view() || ($params['scope'] ?? '') === 'all';
+    $find = (string) ($params['q'] ?? '');
+    $before = $find === '' ? [] : accounts_by_old_name($combined ? array_keys(selected_servers()) : [server_id()], $find);
     $dir = $stack ? $stack[$sort] : ($asc ? 'asc' : 'desc');
     $plain = array_keys(array_filter(STAT_DEFS, static fn(array $d): bool => in_array($d[2], ['text', 'date'], true)));
     $less = array_keys(array_filter(STAT_DEFS, static fn(array $d): bool => $d[3] < 0));
@@ -118,7 +121,7 @@ function stats_table(array $cols, array $rows, int $off, string $sort, bool $asc
         $href = url($profile);
         $out .= '<tr>' . ($ranked ? place_cell((int) $r['place'], t('place_hidden_hint')) : place_cell($places ? $off + $i + 1 : 0))
             . '<td><a href="' . h($href) . '">' . h((string) $r['name'] !== '' ? $r['name']
-            : '#' . $r['id']) . '</a>' . ((int) ($r['servers'] ?? 1) > 1 ? ' <span class="badge">' . h(t('servers_n', (int) $r['servers']))
+            : '#' . $r['id']) . '</a>' . old_name_note($before, $s, (int) $r['id']) . ((int) ($r['servers'] ?? 1) > 1 ? ' <span class="badge">' . h(t('servers_n', (int) $r['servers']))
             . '</span>' : '') . '</td>';
         foreach ($cols as $k) {
             $value = stat_fmt($k,$r[$k] ?? null);
@@ -142,7 +145,11 @@ function climb_player_directory(int $sid): void
 {
     $find=get_str('q',40);
     $where='p.server_id=?'; $args=[$sid];
-    if ($find!=='') { $where.=' AND p.name LIKE ?'; $args[]=like($find); }
+    if ($find!=='') {
+        $old=array_map('intval',array_keys(accounts_by_old_name([$sid],$find)[$sid] ?? []));
+        $where.=' AND (p.name LIKE ?'.($old ? ' OR p.profile_id IN ('.implode(',',$old).')' : '').')';
+        $args[]=like($find);
+    }
     $count=(int)val('SELECT COUNT(*) FROM zs_players p WHERE '.$where,$args);
     // 24 a page: the grid of 1 to 4 columns fills its rows
     [$off,$pages,$page,$per]=paging($count,get_int('page',1),24);
@@ -161,10 +168,12 @@ function climb_player_directory(int $sid): void
     $counts=player_run_counts($sid,array_column($list,'profile_id'));
     $caps=recent_player_caps($sid,array_keys($counts));
     $follows=follow_known($sid,array_column($list,'profile_id'));
+    $also=also_played_as($sid,array_column($list,'profile_id'));
     echo '<div class="runner-grid">';
     foreach ($list as $p) {
         echo '<article class="card runner"><div class="runner-summary"><header><h2>'.player_link((int)$p['profile_id'],$p['name']).'</h2><small class="dim">#'.(int)$p['profile_id'].'</small>'
-            .follow_button($sid,(int)$p['profile_id'],(string)$p['name'],true,$follows).'</header>';
+            .follow_button($sid,(int)$p['profile_id'],(string)$p['name'],true,$follows).'</header>'
+            .(isset($also[(int)$p['profile_id']]) ? '<p class="dim small runner-also">'.h($also[(int)$p['profile_id']]).'</p>' : '');
         if ($p['latest']) {
             $label=t('dir_latest_pb').' · '.fmt_date($p['latest']);
             echo '<small class="dim">'.($p['latest_run'] ? run_link((int)$p['latest_run'],$label) : h($label)).'</small>';

@@ -877,8 +877,7 @@ begin
       Result := Copy(Host.Messages[k], Length(IntToStr(Slot) + ':' + MARK) + 1, 12);
 end;
 
-{ 7.26.0: an account taken along to a new computer, an account somebody took over with a copy of the computer's ID, and
-  how an admin gives it back }
+{ 7.26.0: an account taken along to a new computer, an account somebody else took over, and how an admin gives it back }
 procedure TestLostAccount;
 var
   Directory: TTestDirectory;
@@ -979,7 +978,7 @@ begin
     Id.Slots[1].Locked);
   Id.Leave(1);
 
-  { ---- somebody with a copy of the ID of a computer sets a password on its account }
+  { ---- somebody else sets a password on the account of a computer }
   Cfg.MySQLEnabled := True;
   Cfg.WebsiteUrl := 'https://stats.example.org/';
   Id.Join(1, 'Vic', '', 'HW-V', '20.1.1.5', True);
@@ -1113,8 +1112,7 @@ begin
   RunJobs;
   Id.Leave(1);
 
-  { ---- a copy of the ID cannot come between the player and the account: neither with a report nor with the account the
-    report gives }
+  { ---- nobody can come between the player and the account: neither with a report nor with the account the report gives }
   Host.Messages.Clear;
   Id.Join(3, 'Vic', '', 'HW-V', '30.1.1.9', True);
   Advance(9);
@@ -1452,7 +1450,7 @@ begin
   Advance(60);
   Check('silent again: the same account apart, not another one', Id.Slots[1].ProfileId = HelpId);
   Id.Leave(1);
-  { somebody with a copy of the computer's ID, elsewhere: neither the account nor what is on it }
+  { the same ID of the computer from elsewhere: neither the account nor what is on it }
   Id.Join(3, 'Copy', '', 'HW-S', '99.1.1.1', True);
   Id.SteamNamed(3, 'S900');
   Advance(4);
@@ -2484,7 +2482,7 @@ begin
   Check('register twice refused', Said(10, 'Already registered'));
   Id.Leave(10);
 
-  { the same HWID from another network (for example a copied HWID): locked until /login }
+  { the same HWID from another network: locked until /login }
   Host.Messages.Clear;
   Id.Join(11, 'Mallory', '', 'HW-B', '7.7.7.7', True);
   Advance(9);
@@ -3049,10 +3047,10 @@ begin
   Advance(9);
   Check('/account untrust gives the computer back too', (Id.Slots[30].ProfileId = GhostId) and not Id.Slots[30].Locked);
   Id.Leave(30);
-  { a copy of the hardware ID of a registered player, from another network: his account stays closed }
+  { the hardware ID of a registered player from another network: the account stays closed }
   Id.Join(32, 'Copy', '', 'HW-P', '7.7.1.1', True);
   Advance(9);
-  Check('a copied hardware ID opens no account with a password', (Id.Slots[32].ProfileId <> Live) or Id.Slots[32].Locked);
+  Check('a hardware ID from another network opens no account with a password', (Id.Slots[32].ProfileId <> Live) or Id.Slots[32].Locked);
   Id.Leave(32);
 
   Id.Free; DB.Free;

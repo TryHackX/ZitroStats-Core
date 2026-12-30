@@ -25,7 +25,7 @@ $pin = body('lib/lists.php', 'list_pin');
 check(preg_match("/if \\(community_counter_visible\\(\\)\\) \\{\\s*\\\$hearts = .*?\\\$out \\+= \\['hearts'=>\\\$hearts, 'hearts_text'=>fmt_num\\(\\\$hearts\\)\\];/s", $pin) === 1
     && !str_contains($pin, "\$out = ['on'=>\$on, 'hearts'=>"), 'a list\'s heart: the number of hearts only when the counter is shown');
 $stats = body('lib/lists.php', 'list_stats');
-check(str_contains($stats, "['heart', 'hearts', (int) \$l['pins'], t('ml_stat_hearts'), t('ml_hearts_word'), community_counter_visible()]"), 'the same rule as the pages');
+check(str_contains($stats, "['heart', 'hearts', (int) \$l['pins'], t('ml_stat_hearts'), t('ml_hearts_word'), isset(\$l['pins']) && community_counter_visible()]"), 'the same rule as the pages');
 $js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../website/assets/app.js'));
 check(str_contains($js, "if (typeof j.count === 'number') {\n          document.querySelectorAll('[data-fav-count][data-fav-map]')")
     && str_contains($js, "if (typeof j.hearts_text === 'string')"), 'the scripts change a number only when one comes');

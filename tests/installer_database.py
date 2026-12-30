@@ -521,6 +521,13 @@ class AntiFakeGrantsTest(unittest.TestCase):
         values.update(kw)
         return install.argparse.Namespace(**values)
 
+    def test_every_table_of_the_website_has_rights(self):
+        """A new table in the SQL of the website without a line in WEB_RIGHTS would stay closed to the website."""
+        for name in ('security.sql', 'community.sql', 'mail.sql', 'tele.sql'):
+            tables = install.sql_tables(name)
+            self.assertTrue(tables, name)
+            self.assertEqual([t for t in tables if t not in install.PUBLIC_TABLES and 'SELECT' not in install.WEB_RIGHTS.get(t, '')], [], name)
+
     def test_printed_grants(self):
         out = io.StringIO()
         with redirect_stdout(out):

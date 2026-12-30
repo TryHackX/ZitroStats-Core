@@ -40,7 +40,7 @@ function ServerJson(E: TZSEngine; const Totals: array of TWeaponTotals): AnsiStr
 implementation
 
 uses
-  zs_climbrec, zs_climb, zs_fields, zs_climb_histogram;
+  zs_climbrec, zs_climb, zs_fields, zs_climb_histogram, zs_matrix;
 
 const
   RECORD_SETTLE_MS = 5 * 60 * 1000;   { a new online peak is reported after it held for 5 minutes }
@@ -677,6 +677,115 @@ end;
 
 { ---------------- players.json ---------------- }
 
+{ the key of a weapon slot as players.json has it }
+function SlotKey(Slot: LongInt): AnsiString;
+begin
+  Result := LowerCase(SlotShortName(Slot));
+end;
+
+{ [Matrix]: the account over all its maps, for its profile on the website. "matchups": its weapon, the weapon of the
+  opponent, its kills, its deaths. "rivals": the opponents it met most (kills both ways, then the damage), both ways.
+  "map_weapons": its weapons on the maps it fought most on, [weapon, kills, deaths], the most kills first }
+procedure PlayerMatrix(E: TZSEngine; var W: TJson; AccountId: LongInt);
+const
+  RIVALS_MAX = 100;
+  MAPS_MAX = 60;
+  MAP_WEAPONS_MAX = 5;
+var
+  Sum: TPlayerMapStats;
+  L: TPMRefArray;
+  Swap: PPlayerMapStats;
+  R: TPMRival;
+  G: TPMWeapon;
+  Guns: TPMWeaponArray;
+  i, k, j, n, Best: LongInt;
+
+  function Before(const A, B: TPMRival): Boolean;
+  begin
+    if A.Kills + A.Deaths <> B.Kills + B.Deaths then
+      Result := A.Kills + A.Deaths > B.Kills + B.Deaths
+    else if A.DamageDealt + A.DamageTaken <> B.DamageDealt + B.DamageTaken then
+      Result := A.DamageDealt + A.DamageTaken > B.DamageDealt + B.DamageTaken
+    else
+      Result := A.Id < B.Id;
+  end;
+
+  function Fights(const A: TPlayerMapStats): Int64;
+  begin
+    Result := Int64(A.Kills) + A.Deaths;
+  end;
+
+begin
+  E.DB.PM.SumAccount(AccountId, Sum);
+  Put(W, ', "matchups": [');
+  n := 0;
+  for k := 0 to High(Sum.Matchups) do
+    with Sum.Matchups[k] do
+      if (Wins + Losses > 0) and (Mine >= 0) and (Mine < WSLOT_COUNT) and (Theirs >= 0) and (Theirs < WSLOT_COUNT) then
+      begin
+        if n > 0 then
+          Put(W, ', ');
+        Inc(n);
+        Put(W, '[' + JsonStr(SlotKey(Mine)) + ', ' + JsonStr(SlotKey(Theirs)) + ', ' + IntToStr(Wins) + ', ' + IntToStr(Losses) + ']');
+      end;
+  Put(W, '], "rivals": [');
+  for k := 0 to Min(High(Sum.Rivals), RIVALS_MAX - 1) do
+  begin
+    Best := k;
+    for j := k + 1 to High(Sum.Rivals) do
+      if Before(Sum.Rivals[j], Sum.Rivals[Best]) then
+        Best := j;
+    R := Sum.Rivals[Best];
+    Sum.Rivals[Best] := Sum.Rivals[k];
+    Sum.Rivals[k] := R;
+    if R.Kills + R.Deaths <= 0 then
+      Break;
+    if k > 0 then
+      Put(W, ', ');
+    Put(W, '{' + KI('id', R.Id) + ', ' + KI('kills', R.Kills) + ', ' + KI('deaths', R.Deaths) + ', ' + KF('damage', R.DamageDealt, 0) + ', ' +
+      KF('damage_taken', R.DamageTaken, 0) + ', ' + KI('won', R.PointsWon) + ', ' + KI('lost', R.PointsLost) + ', ' + KT('last', R.LastFight) + '}');
+  end;
+  Put(W, '], "map_weapons": {');
+  L := E.DB.PM.OfAccount(AccountId);
+  n := 0;
+  for k := 0 to Min(High(L), MAPS_MAX - 1) do
+  begin
+    Best := k;
+    for j := k + 1 to High(L) do
+      if (Fights(L[j]^) > Fights(L[Best]^)) or ((Fights(L[j]^) = Fights(L[Best]^)) and (CompareText(L[j]^.MapName, L[Best]^.MapName) < 0)) then
+        Best := j;
+    Swap := L[Best];
+    L[Best] := L[k];
+    L[k] := Swap;
+    if Fights(Swap^) <= 0 then
+      Break;
+    Guns := Copy(Swap^.Weapons);
+    if Length(Guns) = 0 then
+      Continue;
+    if n > 0 then
+      Put(W, ', ');
+    Inc(n);
+    Put(W, JsonStr(CpToUtf8(Swap^.MapName, NameCodepage)) + ': [');
+    for j := 0 to Min(High(Guns), MAP_WEAPONS_MAX - 1) do
+    begin
+      Best := j;
+      for i := j + 1 to High(Guns) do
+        if (Guns[i].Kills > Guns[Best].Kills) or ((Guns[i].Kills = Guns[Best].Kills) and (Guns[i].Deaths > Guns[Best].Deaths)) then
+          Best := i;
+      G := Guns[Best];
+      Guns[Best] := Guns[j];
+      Guns[j] := G;
+      if G.Kills + G.Deaths <= 0 then
+        Break;
+      if j > 0 then
+        Put(W, ', ');
+      Put(W, '[' + JsonStr(SlotKey(G.Slot)) + ', ' + IntToStr(G.Kills) + ', ' + IntToStr(G.Deaths) + ']');
+    end;
+    Put(W, ']');
+  end;
+  Put(W, '}');
+end;
+
 { the rest of an account's record, for the website (zs_players.data) and players.json: every
   counter the library keeps that the keys of PlayerFull leave out, grouped - the login data (SteamID,
   HWID, IP, password, e-mail, codes, trusted computers) never }
@@ -840,6 +949,7 @@ begin
       Put(W, '{' + KI('id', P.TopNemeses[k].TargetPlayerID) + ', ' + KI('kills', P.TopNemeses[k].KillCount) + '}');
     end;
   Put(W, ']');
+  PlayerMatrix(E, W, P.ID);
   { the names played under, the most played first (at most NAMES_MAX) }
   SetLength(Order, Length(P.OtherNames));
   for k := 0 to High(Order) do
@@ -1084,12 +1194,6 @@ end;
 
 { ---------------- the whole record of a map and of the server (FullJson) ---------------- }
 
-{ the key of a weapon slot as players.json has it }
-function SlotKey(Slot: LongInt): AnsiString;
-begin
-  Result := LowerCase(SlotShortName(Slot));
-end;
-
 function MapJson(E: TZSEngine; Index: LongInt): AnsiString;
 var
   W: TJson;
@@ -1208,6 +1312,12 @@ begin
     page of a list tells it) }
   Put(W, ', ' + KB('map_lists', E.Cfg.MySQLEnabled and E.Cfg.MapVoteEnabled and
     (E.Cfg.MapVoteCommands and MVC_LISTS <> 0) and (E.WebListsState = 1)));
+  { [MapVote] ShuffleMapList: when the maps list went in the random order the server goes by (mapslist_random.txt), unix
+    time; 0 = it goes by the order of mapslist.txt }
+  if E.MapListRandom then
+    Put(W, ', ' + KI('maplist_random_at', E.MV.ShuffleAt))
+  else
+    Put(W, ', "maplist_random_at": 0');
   if E.Cfg.ClimbEnabled then Put(W,', "climb_season": '+SeasonClimbJSON(E.ClimbSeasonBoard,E.Cfg.SeasonArchiveTop));
   { [Climb] the rules of the points as this server has them, for the website's card that explains them }
   if E.Cfg.ClimbEnabled then

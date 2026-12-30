@@ -43,8 +43,8 @@ function page_player(): void
     // the parts its member hides from the others (the member and the admins see them, with a note)
     [$hide, $hidden] = community_profile_hidden($sid, $id);
     if (server_mode() === 'climb') {
-        echo player_head(player_name_row('<h1>'.h($name).' <span class="dim">#'.$id.'</span></h1>', $sid, $id, (string) $name), isset($hide['activity']) ? '' : player_presence($sid,$id),
-            player_rating_box($sid, $id, (string) $name));
+        echo player_head(player_name_row('<h1>'.h($name).' '.player_number($id).'</h1>', $sid, $id, (string) $name), isset($hide['activity']) ? '' : player_presence($sid,$id),
+            player_rating_box($sid, $id, (string) $name)) . player_other_servers($sid, $id);
         player_hidden_note($hide, $hidden);
         // the admin's reset of the player (lib/server_ops.php)
         if ($p !== null) echo player_reset_action($sid, $id, (string) $name);
@@ -78,14 +78,16 @@ function page_player(): void
             $marks .= ' <span class="badge info">' . h(stat_fmt($k, $v[$k])) . '</span>';
         }
     }
-    echo player_head(player_name_row('<h1>' . h($name) . ' <span class="dim">#' . $id . '</span>' . $marks . '</h1>', $sid, $id, (string) $name),
+    echo player_head(player_name_row('<h1>' . h($name) . ' ' . player_number($id) . $marks . '</h1>', $sid, $id, (string) $name),
         isset($hide['activity']) ? '' : player_presence($sid,$id),
-        player_rating_box($sid, $id, (string) $name));
+        player_rating_box($sid, $id, (string) $name)) . player_other_servers($sid, $id);
     player_hidden_note($hide, $hidden);
     if ($p !== null) echo player_reset_action($sid, $id, (string) $name);
     $sections = [];
     if ($p !== null && !isset($hide['stats'])) $sections['combat'] = t('grp_general');
     if (!empty($j['weapons']) && !isset($hide['weapons'])) $sections['weapons'] = t('weapons');
+    if (!empty($j['matchups']) && !isset($hide['weapons'])) $sections['duels'] = t('duels_title');
+    if (!empty($j['rivals']) && !isset($hide['stats'])) $sections['rivals'] = t('rivals_title');
     if (!isset($hide['stats']) && !isset($hide['activity']) && array_filter((array) ($j['periods'] ?? []), fn($period) => is_array($period) && !empty($period['current']))) {
         $sections['periods'] = t('periods_title');
     }
@@ -120,7 +122,7 @@ function page_player(): void
     } elseif (has_table('zs_players')) {
         echo '<div class="note">' . h(t('player_none')) . '</div>';
     }
-    if (!isset($hide['maps'])) player_map_results($id, isset($hide['activity']));
+    if (!isset($hide['maps'])) player_map_results($id, isset($hide['activity']), isset($hide['weapons']) || !is_array($j['map_weapons'] ?? null) ? [] : $j['map_weapons']);
     if ($showFights) {
         require_once __DIR__ . '/fights.php';
         fl_profile_card($sid, $id);
@@ -136,6 +138,35 @@ function page_player(): void
     community_profile_sections($sid, $id);
     player_fav_lists($sid, $id);
     page_foot();
+}
+
+// the number of a profile: every server counts its own, so one player has another number on each
+function player_number(int $id): string
+{
+    return '<span class="dim" title="' . h(t(count(registered_servers()) > 1 ? 'player_number_many' : 'player_number')) . '">#' . $id . '</span>';
+}
+
+// The same player on the other servers (the same Steam account): links to those profiles and to all of them together; ''
+// when there is none
+function player_other_servers(int $sid, int $id): string
+{
+    $servers = registered_servers();
+    if (count($servers) < 2 || !has_table('zs_players')) return '';
+    $others = cached_for('player-servers.' . $sid . '.' . $id, 600, static function () use ($sid, $id, $servers): array {
+        $key = stats_account_key();
+        $mine = (string) val("SELECT $key FROM zs_players p WHERE p.server_id = ? AND p.profile_id = ?", [$sid, $id]);
+        if ($mine === '' || str_starts_with($mine, 'local:')) return [];
+        return rows("SELECT p.server_id, p.profile_id, p.name FROM zs_players p WHERE p.server_id IN (" . implode(',', array_map('intval', array_keys($servers)))
+            . ") AND $key = ? AND NOT (p.server_id = ? AND p.profile_id = ?) ORDER BY p.server_id, p.profile_id LIMIT 20", [$mine, $sid, $id]);
+    });
+    if (!$others) return '';
+    $out = '<p class="player-servers filters"><span class="dim">' . h(t('player_elsewhere')) . '</span>';
+    foreach ($others as $r) {
+        $s = (int) $r['server_id'];
+        $out .= ' <a class="chip" href="' . h(url(['s' => $s, 'p' => 'player', 'id' => (int) $r['profile_id']])) . '">' . site_icon('server') . h((string) ($servers[$s]['name'] ?? '#' . $s))
+            . ' <span class="dim">' . h((string) $r['name']) . ' #' . (int) $r['profile_id'] . '</span></a>';
+    }
+    return $out . ' <a class="chip" href="' . h(url(['s' => 'all', 'p' => 'player', 'origin' => $sid, 'id' => $id])) . '">' . site_icon('chart') . h(t('player_together')) . '</a></p>';
 }
 
 // what the profile's member hides from the others, for the member and the admins who still see it

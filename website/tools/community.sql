@@ -101,8 +101,8 @@ CREATE TABLE IF NOT EXISTS zs_web_moderation_log (
   KEY by_actor (actor_owner,at_time)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4;
 
--- the players' requests (lib/requests.php): a map for the rotation of a server, or a map of Climb
--- marked as coop. One open request a map and kind (open_key = kind:target, NULL once decided); the players
+-- the players' requests (lib/requests.php): a map for the rotation of a server or out of it, the kind of a map of Climb
+-- (coop, nade, normal), its teleports. One open request a map and kind (open_key = kind:target, NULL once decided); the players
 -- who asked are in zs_web_request_votes. job: the rotation's job id or d<id of zs_climb_decisions>;
 -- result: ok, or why the game host refused it (state failed).
 CREATE TABLE IF NOT EXISTS zs_web_requests (
@@ -311,6 +311,15 @@ CREATE TABLE IF NOT EXISTS zs_web_list_hits (
   who BINARY(12) NOT NULL,
   PRIMARY KEY (list_id,kind,day,who),
   KEY by_day (day)
+) ENGINE=InnoDB;
+
+-- the same counters of the automatic lists, the rotation of each server (lib/lists.php rotation_hit); who saw one today stands
+-- in zs_web_list_hits under a number no list gets
+CREATE TABLE IF NOT EXISTS zs_web_rotation_stats (
+  server_id INT NOT NULL,
+  views INT UNSIGNED NOT NULL DEFAULT 0,
+  downloads INT UNSIGNED NOT NULL DEFAULT 0,
+  PRIMARY KEY (server_id)
 ) ENGINE=InnoDB;
 
 -- the difficulty a member who finished a climb map thinks it has (1 Easy .. 6 Godlike, lib/tiers.php)

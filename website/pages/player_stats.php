@@ -14,6 +14,8 @@ const STANDING_MIN_PLAYERS = 10;
 const ACTIVITY_KEYS = ['days_played', 'playtime_sec', 'alive_sec', 'dead_sec', 'spectator_sec', 'first_seen', 'last_seen',
     'kills_hour', 'assists_hour', 'climb_sec', 'season_time_sec'];
 
+require_once __DIR__ . '/../lib/duels.php';
+
 function player_standing(int $sid, int $id, bool $noActivity = false): void
 {
     if (all_servers_view() || !has_table('zs_players')) return;
@@ -48,7 +50,8 @@ function player_standing(int $sid, int $id, bool $noActivity = false): void
         . '<p class="dim">' . h(t('standing_help')) . '</p><div class="bars standing-bars">' . $rows . '</div></section>';
 }
 
-function player_map_results(int $id, bool $noActivity = false): void
+// $guns: his weapons on each map ([map => [[weapon, kills, deaths], ...]], the most kills first; the game sends them since 7.29.0)
+function player_map_results(int $id, bool $noActivity = false, array $guns = []): void
 {
     $sid = server_id();
     echo '<section id="player-maps" class="card"><h2>' . site_icon('maps') . h(t('player_map_results')) . '</h2>';
@@ -77,11 +80,13 @@ function player_map_results(int $id, bool $noActivity = false): void
     $select = implode(', ', array_merge(['map_name'], array_keys($columns)));
     $list = rows('SELECT ' . $select . ' FROM zs_player_map_stats '
         . "WHERE server_id = ? AND account_id = ? ORDER BY $by LIMIT ?, ?", [$sid, $id, $off, $per]);
-    echo '<div class="scroll"><table class="list"><thead><tr>'.order_header('map',t('map'),$order,$params,'','player-maps','maporder');
+    $guns = array_change_key_case(array_filter($guns, 'is_array'), CASE_LOWER);
+    echo '<div class="scroll"><table class="list"><thead><tr>'.order_header('map',t('map'),$order,$params,'','player-maps','maporder')
+        . ($guns ? '<th>' . h(t('map_best_weapon')) . '</th>' : '');
     foreach ($columns as $key=>$label) echo order_header($key,t($label),$order,$params,'r','player-maps','maporder');
     echo '</tr></thead><tbody>';
     foreach ($list as $r) {
-        echo '<tr><td>' . map_link($r['map_name']) . '</td>';
+        echo '<tr><td>' . map_link($r['map_name']) . '</td>' . ($guns ? '<td class="nowrap">' . player_map_guns($guns[strtolower((string) $r['map_name'])] ?? []) . '</td>' : '');
         foreach ($columns as $key => $label) {
             $value = '–';
             if ($r[$key] !== null) {
@@ -94,6 +99,51 @@ function player_map_results(int $id, bool $noActivity = false): void
         echo '</tr>';
     }
     echo '</tbody></table></div>' . pager($page, $pages, $params, 'player-maps') . '</section>';
+}
+
+// the weapon a player killed most with on a map, the next ones in the hint
+function player_map_guns(array $guns): string
+{
+    $words = [];
+    foreach ($guns as $g) {
+        if (is_array($g) && is_string($g[0] ?? null)) $words[] = weapon_label($g[0]) . ' ' . fmt_num($g[1] ?? 0) . ':' . fmt_num($g[2] ?? 0);
+    }
+    if (!$words) return '<span class="dim">–</span>';
+    return '<span title="' . h(t('map_weapons_hint') . ' ' . implode(', ', $words)) . '">' . h(weapon_label((string) $guns[0][0])) . ' <span class="dim">' . fmt_num($guns[0][1] ?? 0) . '</span></span>';
+}
+
+// The duels of a player with the others, both ways ('rivals' of his record, at most 100, the most fought first)
+function player_rivals(array $rivals, int $id, bool $noActivity): void
+{
+    $rivals = array_values(array_filter($rivals, static fn($x): bool => is_array($x) && (int) ($x['id'] ?? 0) > 0));
+    if (!$rivals) return;
+    $names = names_for(array_column($rivals, 'id'));
+    $list = [];
+    foreach ($rivals as $x) {
+        $k = (int) ($x['kills'] ?? 0);
+        $d = (int) ($x['deaths'] ?? 0);
+        $list[] = ['id' => (int) $x['id'], 'player' => mb_strtolower($names[(int) $x['id']] ?? '#' . (int) $x['id'], 'UTF-8'), 'kills' => $k, 'deaths' => $d,
+            'share' => $k + $d > 0 ? $k / ($k + $d) : 0.0, 'damage' => (int) ($x['damage'] ?? 0), 'taken' => (int) ($x['damage_taken'] ?? 0),
+            'points' => (int) ($x['won'] ?? 0) - (int) ($x['lost'] ?? 0), 'last' => (string) ($x['last'] ?? '')];
+    }
+    $columns = ['player' => 'player', 'kills' => 'st_kills', 'deaths' => 'st_deaths', 'share' => 'rival_share', 'damage' => 'st_damage_dealt',
+        'taken' => 'st_damage_received', 'points' => 'rival_points'] + ($noActivity ? [] : ['last' => 'rival_last']);
+    $order = table_order($columns, 'rivalorder');
+    $params = ['p' => 'player', 'id' => $id, 'rivalorder' => order_param($order)];
+    $total = count($list);
+    $list = array_values(ordered_records($list, $order, array_combine(array_keys($columns), array_keys($columns))));
+    [$off, $pages, $page, $per] = paging($total, get_int('rivalpage', 1), 15);
+    echo '<section class="card flush" id="rivals"><h2 class="pad">' . site_icon('teams') . h(t('rivals_title')) . '</h2><p class="dim small pad duel-help">' . h(t('rivals_hint')) . '</p>'
+        . '<div class="scroll"><table class="list"><thead><tr>';
+    foreach ($columns as $key => $label) echo order_header($key, t($label), $order, $params, $key === 'player' ? '' : 'r', 'rivals', 'rivalorder');
+    echo '</tr></thead><tbody>';
+    foreach (array_slice($list, $off, $per) as $r) {
+        echo '<tr><td>' . player_link($r['id'], $names[$r['id']] ?? null) . '</td><td class="r">' . fmt_num($r['kills']) . '</td><td class="r">' . fmt_num($r['deaths'])
+            . '</td><td class="r"><span class="duel-share ' . duel_class($r['kills'], $r['deaths']) . '">' . fmt_num(100 * $r['share']) . '%</span></td><td class="r">' . fmt_num($r['damage'])
+            . '</td><td class="r">' . fmt_num($r['taken']) . '</td><td class="r mono">' . ($r['points'] > 0 ? '+' : '') . fmt_num($r['points']) . '</td>'
+            . ($noActivity ? '' : '<td class="r dim">' . h($r['last'] !== '' ? fmt_date($r['last'], false) : '–') . '</td>') . '</tr>';
+    }
+    echo '</tbody></table></div>' . pager($page, $pages, $params, 'rivals', 'rivalpage') . '</section>';
 }
 
 // A metric and its value stay together while the available width changes the number of columns.
@@ -346,6 +396,12 @@ function player_stats(array $v, array $j, array $hide = [], int $id = 0): void
         echo '</tbody></table></div></section>';
     }
     if ($weapons) player_weapon_details($weapons);
+    // his weapons against the weapons of the others, and his duels with the players (the game sends both since 7.29.0)
+    if (!isset($hide['weapons'])) {
+        $grid = duel_grid(is_array($j['matchups'] ?? null) ? $j['matchups'] : [], 21, true);
+        if ($grid !== '') echo '<section id="duels" class="card flush"><h2 class="pad">' . site_icon('weapons') . h(t('duels_title')) . '</h2>' . $grid . '</section>';
+    }
+    if (!isset($hide['stats']) && is_array($j['rivals'] ?? null)) player_rivals($j['rivals'], $id, $noActivity);
     // the special weapons: used (thrown, shot, time), on enemies, on teammates, on himself, from teammates
     $sw = [
         'sw_knives' => [$j['knives'] ?? [], 'throws', 'throw_hits', 'throw_hits_friends', 'throw_hits_self', 'throw_hits_by_friends'],

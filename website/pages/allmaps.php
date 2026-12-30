@@ -6,14 +6,18 @@
 declare(strict_types=1);
 require_once __DIR__ . '/map-packages.php';
 
-function page_allmaps(): void
+// $group: in the view of several servers the ones that stand on the same map files, with the one whose folder has them first
+// (allmaps_network); the list is theirs together then
+function page_allmaps(array $group = []): void
 {
     if (!in_array($_SERVER['REQUEST_METHOD'], ['GET', 'HEAD'], true)) {
         header('Allow: GET, HEAD');
         page_error(405, t('not_found'));
         return;
     }
-    $sid = server_id();
+    $sid = $group[0] ?? server_id();
+    $group = $group ?: [$sid];
+    $together = count($group) > 1;
     if (!allmaps_visible($sid)) {
         page_error(404, t('not_found'));
         return;
@@ -35,10 +39,13 @@ function page_allmaps(): void
     if ($kind !== '-' && ($kind === '' || !array_key_exists($kind, $kinds))) $kind = '';
     $sort = get_str('sort', 8);
     if (!in_array($sort, ALLMAPS_SORTS, true)) $sort = 'az';
-    $rotation = allmaps_rotation($sid);
+    // of several servers: in the rotation of any of them, with statistics on any of them
+    $rotations = array_filter(array_combine($group, array_map('allmaps_rotation', $group)), 'is_array');
+    $rotation = $rotations ? array_replace(...array_values($rotations)) : null;
     $rot = get_str('rot', 3);
     if ($rotation === null || !in_array($rot, ['in', 'out'], true)) $rot = '';
-    $profiles = allmaps_profiles($sid);
+    $played = array_combine($group, array_map('allmaps_profiles', $group));
+    $profiles = array_replace(...array_values(array_reverse($played)));
     $rec = get_str('rec', 3);
     if (!in_array($rec, ['yes', 'no'], true)) $rec = '';
     // the orders by a map's measures and by its rating: a map without the value comes last
@@ -75,8 +82,10 @@ function page_allmaps(): void
     header('X-Robots-Tag: noindex, nofollow');
     $title = t('nav_allmaps');
     page_head($title, 'allmaps');
-    echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . ' <small>' . h(server_name()) . '</small></h1>';
-    echo '<p class="dim allmaps-intro">' . h(t('allmaps_intro')) . '</p>';
+    $servers = registered_servers();
+    $servers_of = static fn(array $ids): string => implode(' + ', array_map(static fn(int $id): string => (string) ($servers[$id]['name'] ?? '#' . $id), $ids));
+    echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . ' <small>' . h($together ? $servers_of($group) : server_name()) . '</small></h1>';
+    echo '<p class="dim allmaps-intro">' . h(t($together ? 'allmaps_intro_shared' : 'allmaps_intro')) . '</p>';
     if ($receipt !== '') rotation_receipt_card($dir, $receiptSid, $receipt);
     echo $uploadForm;
     if ($uploadForm !== '' || $receipt !== '') echo '<script defer src="' . h(asset('map-packages.js')) . '"></script>';
@@ -95,7 +104,7 @@ function page_allmaps(): void
         $kindOptions[$k === '' ? '-' : $k] = ($k === '' ? t('allmaps_kind_none') : $k . '_') . ' (' . fmt_num($count) . ')';
     }
     echo '<form method="get" class="card allmaps-filters" role="search" aria-label="' . h(t('allmaps_filters')) . '">'
-        . '<input type="hidden" name="p" value="allmaps"><input type="hidden" name="s" value="' . (int) $sid . '">'
+        . '<input type="hidden" name="p" value="allmaps"><input type="hidden" name="s" value="' . h($together ? server_scope_param() : (string) $sid) . '">'
         . '<label class="allmaps-search"><span>' . h(t('find_map')) . '</span><input type="search" name="q" value="' . h($q)
         . '" maxlength="64" placeholder="' . h(t('allmaps_search_ph')) . '"></label>'
         . $select('kind', t('allmaps_kind'), $kindOptions, $kind);
@@ -133,11 +142,11 @@ function page_allmaps(): void
     // the hearts, ratings and requests of the page: one query each
     $favs = community_heart_mode() === 'toggle' ? community_fav_marks($sid, $names) : [];
     $rated = has_table('zs_web_ratings');
-    $scores = $rated ? map_list_scores(array_map(static fn(string $n): array => ['name' => $n], $names), 'name', [$sid]) : [];
-    $mine = $rated ? rating_map_votes($sid, $names) : [];
-    $requests = $rotation !== null ? requests_open_for($sid, 'rotation', $names) : [];
+    $scores = $rated ? map_list_scores(array_map(static fn(string $n): array => ['name' => $n], $names), 'name', $group) : [];
+    $mine = $rated && !$together ? rating_map_votes($sid, $names) : [];
+    $requests = map_change_on($sid) ? requests_open_for($sid, $names) : [];
+    $kinds = climb_map_kinds($sid, $names);
     $zip = allmaps_settings()['downloads'];
-    $decides = rotation_can_add();
     // who sent the maps of the page (lib/uploads.php)
     $credits = upload_credits($sid, $names);
     $teles = $teleOn ? tele_published_for($sid, $names) : [];
@@ -151,16 +160,17 @@ function page_allmaps(): void
             ? '<img class="thumb card-thumb" src="' . h($thumb) . '" width="' . ALLMAPS_THUMB . '" height="' . (int) round(ALLMAPS_THUMB * THUMB_RATIO)
                 . '" alt="" loading="lazy" decoding="async" data-retry>'
             : '<span class="thumb card-thumb thumb-none" title="' . h(t('allmaps_no_picture')) . '">' . site_icon('allmaps') . '</span>';
-        // every map links to its page, as on the map rotation (one without statistics opens its file's page)
-        $caption = '<a href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
+        // every map links to its page, as on the map rotation (one without statistics opens its file's page): of several servers
+        // to the first one that has its statistics
+        $at = array_values(array_filter($group, static fn(int $id): bool => isset($played[$id][$lower])));
+        $caption = '<a href="' . h(url(['s' => $at[0] ?? $sid, 'p' => 'map', 'map' => $profiles[$lower] ?? $name])) . '"'
             . (isset($profiles[$lower]) ? ' title="' . h($name . ' · ' . t('allmaps_stats')) . '"' : '') . '>' . h($name) . '</a>';
-        $in = $rotation !== null && isset($rotation[$lower]);
-        $request = $requests[$lower] ?? null;
         $badges = '';
-        if ($in) $badges .= '<span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>';
-        if (isset($profiles[$lower])) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
-        $badges .= ltrim(tele_badge($teles[mb_strtolower($name, 'UTF-8')] ?? null));
-        if ($request !== null && $decides) $badges .= '<span class="badge warn" title="' . h(t('req_wait_hint')) . '">' . h(t('req_badge_n', $request['votes'])) . '</span>';
+        $in = array_values(array_filter(array_keys($rotations), static fn(int $id): bool => isset($rotations[$id][$lower])));
+        if ($in) $badges .= '<span class="badge ok">' . h($together ? t('allmaps_rot_on', $servers_of($in)) : t('allmaps_rot_in')) . '</span>';
+        if ($at) $badges .= '<span class="badge info">' . h(t('allmaps_rec_yes')) . '</span>';
+        $badges .= climb_kind_label($kinds[$lower] ?? null, false, 'badge warn') . ltrim(tele_badge($teles[mb_strtolower($name, 'UTF-8')] ?? null))
+            . requests_badge($requests[$lower] ?? []);
         echo '<li class="allmap"><div class="allmap-media">' . map_preview_link($name, $sid, $picture)
             . ($badges !== '' ? '<span class="allmap-badges">' . $badges . '</span>' : '')
             . ($many ? '<label class="allmap-check" hidden><input type="checkbox" value="' . h($name) . '" data-ml-check><span class="sr-only">'
@@ -174,8 +184,9 @@ function page_allmaps(): void
                 : t('allmaps_polys', fmt_num($measures[$i][2]))) : '') . '</span>'
             . (isset($credits[$lower]) ? '<span class="allmap-meta allmap-credit" title="' . h(t('up_credit_hint')) . '">' . site_icon('upload') . ' '
                 . h(t($credits[$lower]['kind'] === 'updated' ? 'up_credit_line_upd' : 'up_credit_line', $credits[$lower]['name'])) . '</span>' : '');
-        if ($rated) echo '<span class="allmap-score">' . map_list_stars($scores, $name, [$sid], $mine) . '</span>';
-        $actions = ($zip ? allmaps_zip_link($sid, $name, true) : '') . map_rotation_action($sid, $name, $in, $request);
+        if ($rated) echo '<span class="allmap-score">' . map_list_stars($scores, $name, $group, $mine) . '</span>';
+        // the requests stand on the picture: no number on the button
+        $actions = ($zip ? allmaps_zip_link($sid, $name, true) : '') . map_change_button($sid, $name, []);
         if ($actions !== '') echo '<div class="allmap-actions">' . $actions . '</div>';
         echo '</div></li>';
     }
@@ -306,22 +317,33 @@ function allmaps_download_pack(int $sid, string $variant): void
     if (zip_stored_send($layout, $part[0], $part[1], ALLMAPS_PACK_SECONDS, ALLMAPS_PACK_MIN_RATE, $sent) === 'changed') pack_forget('allmaps', $sid);
 }
 
-// the tab over several servers: the servers that show it, each with the number of its maps
+// The tab over several servers. Those with shared map files have one collection: when nothing else is chosen its list stands
+// here at once; servers with files of their own get a card for each collection.
 function allmaps_network(): void
 {
+    $servers = selected_servers();
+    $shown = array_values(array_filter(array_map('intval', array_keys($servers)), 'allmaps_visible'));
+    $groups = map_files_groups($shown);
+    if (count($groups) === 1) {
+        $lead = (int) array_key_first($groups);
+        $group = $groups[$lead];
+        // the lead's folder has every file; when it is not among the chosen servers the first of them stands for it (its files
+        // are links to the same ones)
+        if (in_array($lead, $group, true)) $group = [$lead, ...array_values(array_diff($group, [$lead]))];
+        page_allmaps($group);
+        return;
+    }
     header('X-Robots-Tag: noindex, nofollow');
     $title = t('nav_allmaps');
     page_head($title, 'allmaps');
     echo '<h1>' . site_icon('allmaps') . ' ' . h($title) . '</h1><div class="runner-grid">';
-    $any = false;
-    foreach (selected_servers() as $id => $server) {
-        if (!allmaps_visible((int) $id)) continue;
-        $any = true;
-        $count = count(allmaps_index((int) $id)['names']);
-        echo '<article class="card"><h2><a href="' . h(url(['p' => 'allmaps', 's' => $id])) . '">' . h($server['name']) . '</a></h2>'
-            . '<p class="dim">' . h(t('allmaps_total', fmt_num($count))) . '</p></article>';
+    foreach ($groups as $group) {
+        $count = count(allmaps_index($group[0])['names']);
+        echo '<article class="card"><h2><a href="' . h(url(['p' => 'allmaps', 's' => implode(',', $group)])) . '">'
+            . h(implode(' + ', array_map(static fn(int $id): string => (string) $servers[$id]['name'], $group))) . '</a></h2>'
+            . '<p class="dim">' . h(t('allmaps_total', fmt_num($count))) . (count($group) > 1 ? ' · ' . h(t('allmaps_shared')) : '') . '</p></article>';
     }
     echo '</div>';
-    if (!$any) echo '<p class="dim">' . h(t('none_yet')) . '</p>';
+    if (!$groups) echo '<p class="dim">' . h(t('none_yet')) . '</p>';
     page_foot();
 }

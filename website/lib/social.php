@@ -31,6 +31,7 @@ function social_ready(string $what): bool
             'tiers' => has_table('zs_web_tier_votes') && has_table('zs_web_tier_reviews') && has_column('zs_web_tier_reviews', 'job'),
             'credits' => has_table('zs_web_upload_maps'),
             'unrotate' => enum_has('zs_web_requests', 'kind', 'unrotate'),
+            'marks' => enum_has('zs_web_requests', 'kind', 'normal'),
             // comments, messages, friends, blocks and reports (tools/community.sql); the last values of the
             // ENUM too, so a half-applied update leaves the features off instead of failing their writes
             'talk' => has_table('zs_web_comments') && has_table('zs_web_comment_votes') && has_table('zs_web_pm_threads')

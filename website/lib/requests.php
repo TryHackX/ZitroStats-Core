@@ -1,11 +1,16 @@
 <?php
-// The requests of the players: a map for the rotation of a server, a map of Climb marked as coop. A
-// player asks and others support the same request; a moderator or an admin decides, and every player of the
-// request hears of the decision in his notifications (lib/notify.php). Moderators (when the admin lets them) and admins
-// add a map to the rotation at once, without a request. Tables: tools/community.sql; without them the site has none of this.
+// The requests of the players: a map for the rotation of a server or out of it, the kind of a map of Climb (coop, nade,
+// normal). A player asks (in the window of a map, lib/map_change.php) and others support the same request; a moderator or an
+// admin decides, and every player of the request hears of the decision in his notifications (lib/notify.php). Moderators (when
+// the admin lets them) and admins do it at once, without a request. Tables: tools/community.sql; without them the site has
+// none of this.
 declare(strict_types=1);
 
 const REQUEST_KINDS = ['rotation', 'coop'];
+// the requests about the kind of a map of Climb: what it shall be. They share the switches of Admin -> Community and their words
+const REQUEST_MARKS = ['coop', 'nade', 'normal'];
+// the kinds a map of Climb has in the game (/climb_type)
+const CLIMB_KINDS = ['normal', 'nade', 'coop', 'broken'];
 // a map whose request was rejected cannot be asked for again for this many days (moderators and admins can)
 const REQUEST_COOLDOWN_DAYS = 7;
 // decided requests and their supporters: how long they are kept (community_gc)
@@ -36,6 +41,7 @@ function rotation_can_add(): bool
     return community_ready() && community_set('mod_rotation') && community_role() === 'moderator';
 }
 
+// the kind of a map of Climb
 function coop_can_decide(): bool
 {
     if (is_admin()) return true;
@@ -51,12 +57,26 @@ function requests_offered(): bool
     return $s['req_rotation'] || $s['req_coop'] || ($s['req_unrotate'] && in_array('unrotate', request_kinds(), true));
 }
 
-// the kinds of requests the database takes ('unrotate': to take a map out of the rotation, tools/community.sql)
+// the kinds of requests the database takes ('unrotate': to take a map out of the rotation, tools/community.sql; 'nade' and
+// 'normal' came with 7.29.0, tools/tele.sql)
 function request_kinds(): array
 {
     $kinds = social_ready('unrotate') ? ['rotation', 'unrotate', 'coop'] : REQUEST_KINDS;
+    if (social_ready('marks')) array_push($kinds, 'nade', 'normal');
     // the teleports of a map (lib/tele.php): made by the editor, decided by an admin there
     return tele_requests_ready() ? array_merge($kinds, ['tele', 'telefix']) : $kinds;
+}
+
+// the request asks for a kind of map (coop, nade, normal)
+function request_is_mark(string $kind): bool
+{
+    return in_array($kind, REQUEST_MARKS, true);
+}
+
+// the words $what of a request of $kind about $name (sent, supported, approved, confirm): those about the kind of a map share them
+function request_text(string $what, string $kind, string $name, ...$more): string
+{
+    return request_is_mark($kind) ? t('req_' . $what . '_mark', $name, climb_kind_word($kind), ...$more) : t('req_' . $what . '_' . $kind, $name, ...$more);
 }
 
 function request_can_decide(string $kind): bool
@@ -95,12 +115,64 @@ function coop_requests_on(int $sid): bool
         && has_column('zs_climb_decisions', 'map_name');
 }
 
+// the maps of $sid have a kind the website may change: its decisions reach the game and the game takes them ([Climb] ReviewSource)
+function climb_marks_on(int $sid): bool
+{
+    static $memo = [];
+    return $memo[$sid] ??= coop_requests_on($sid) && climb_web_edits($sid);
+}
+
 // the kind of a map of Climb on $sid (normal, nade, coop, broken) and its name as the statistics have it
 function climb_map_kind(int $sid, string $map): ?array
 {
     if (!climb_ready()) return null;
     $r = row('SELECT map_name, kind FROM zs_climb_maps WHERE server_id=? AND map_name=?', [$sid, $map]);
     return $r === null ? null : ['name'=>(string) $r['map_name'], 'kind'=>(string) $r['kind']];
+}
+
+// The kind of any map of $sid, also of one nobody played yet (the game has it as normal), and its name for a decision. Null: the
+// server does not have the map, or its name is longer than the decisions hold.
+function climb_map_mark(int $sid, string $map): ?array
+{
+    $climb = climb_map_kind($sid, $map);
+    if ($climb !== null) return $climb;
+    $name = community_map_name($sid, $map);
+    return $name === null || mb_strlen($name) > 64 ? null : ['name'=>$name, 'kind'=>'normal'];
+}
+
+// the kinds of these maps of $sid that are not normal: [lower-case name => kind]
+function climb_map_kinds(int $sid, array $names): array
+{
+    if (!$names || !coop_requests_on($sid)) return [];
+    $out = [];
+    foreach (array_chunk(array_values(array_unique($names)), 500) as $chunk) {
+        foreach (rows("SELECT map_name, kind FROM zs_climb_maps WHERE server_id=? AND kind<>'normal' AND map_name IN ("
+            . implode(',', array_fill(0, count($chunk), '?')) . ')', array_merge([$sid], $chunk)) as $r) {
+            $out[mb_strtolower((string) $r['map_name'], 'UTF-8')] = (string) $r['kind'];
+        }
+    }
+    return $out;
+}
+
+function climb_kind_word(string $kind): string
+{
+    return in_array($kind, CLIMB_KINDS, true) ? t('climb_kind_' . $kind) : $kind;
+}
+
+// the label of a map's kind with what it means; '' for null, and for a normal one unless $normal
+function climb_kind_label(?string $kind, bool $normal = false, string $class = 'mode'): string
+{
+    if ($kind === null || !in_array($kind, CLIMB_KINDS, true) || ($kind === 'normal' && !$normal)) return '';
+    return '<span class="' . $class . '" title="' . h(t('mc_' . $kind . '_text')) . '">' . ($kind === 'normal' ? '' : site_icon(request_icon($kind)) . ' ') . h(climb_kind_word($kind)) . '</span>';
+}
+
+// Gives $name (as climb_map_mark has it) the kind $kind at once: an admin, a moderator (mod_coop), an approved request. The
+// players who asked for just that hear of it. The number of the decision for the game.
+function climb_mark_set(int $sid, string $name, string $kind, array $actor): int
+{
+    $decision = climb_decision_add($sid, 'kind', $name, $kind, $actor[2] . ($actor[0] === 'admin' ? '' : ' (mod)'));
+    if (request_is_mark($kind)) requests_close_for($sid, $kind, $name, $actor, 'd' . $decision);
+    return $decision;
 }
 
 // one decision for the game (zs_climb_decisions, as the admin's tab "Maps" sends them): its id
@@ -113,23 +185,41 @@ function climb_decision_add(int $sid, string $action, string $map, string $value
 
 // ---------------- the requests ----------------
 
-// The open requests of $kind for these maps of $sid: [lower-case name => ['id', 'votes', 'mine']].
-function requests_open_for(int $sid, string $kind, array $names): array
+// The open requests for these maps of $sid: [lower-case name => [kind => ['id', 'votes', 'mine']]].
+function requests_open_for(int $sid, array $names): array
 {
     if (!requests_ready() || !$names) return [];
     $viewer = community_viewer();
     $owner = $viewer['owner'] ?? str_repeat('0', 64);
     $targets = array_values(array_unique(array_map(static fn($n) => mb_strtolower((string) $n, 'UTF-8'), $names)));
+    $kinds = "'" . implode("','", request_kinds()) . "'";
     $out = [];
     foreach (array_chunk($targets, 500) as $chunk) {
         $in = implode(',', array_fill(0, count($chunk), '?'));
-        foreach (rows("SELECT r.id, r.target, COUNT(*) AS votes, MAX(v.owner=UNHEX(?)) AS mine FROM zs_web_requests r
-            JOIN zs_web_request_votes v ON v.request_id=r.id WHERE r.server_id=? AND r.kind=? AND r.state='open' AND r.target IN ($in)
-            GROUP BY r.id, r.target", array_merge([$owner, $sid, $kind], $chunk)) as $r) {
-            $out[(string) $r['target']] = ['id'=>(int) $r['id'], 'votes'=>(int) $r['votes'], 'mine'=>(int) $r['mine'] === 1];
+        foreach (rows("SELECT r.id, r.kind, r.target, COUNT(*) AS votes, MAX(v.owner=UNHEX(?)) AS mine FROM zs_web_requests r
+            JOIN zs_web_request_votes v ON v.request_id=r.id WHERE r.server_id=? AND r.kind IN ($kinds) AND r.state='open' AND r.target IN ($in)
+            GROUP BY r.id, r.kind, r.target", array_merge([$owner, $sid], $chunk)) as $r) {
+            $out[(string) $r['target']][(string) $r['kind']] = ['id'=>(int) $r['id'], 'votes'=>(int) $r['votes'], 'mine'=>(int) $r['mine'] === 1];
         }
     }
     return $out;
+}
+
+// how many requests of players a map has open ($asked: its entry of requests_open_for)
+function requests_votes(array $asked): int
+{
+    return array_sum(array_column($asked, 'votes'));
+}
+
+// the badge of a map with open requests: how many, what they are about under the pointer, and whether one of them is the viewer's
+function requests_badge(array $asked): string
+{
+    $n = requests_votes($asked);
+    if (!$n) return '';
+    $what = [];
+    foreach ($asked as $kind => $r) $what[] = t('req_kind_' . $kind) . ': ' . fmt_num($r['votes']);
+    $mine = in_array(true, array_column($asked, 'mine'), true);
+    return '<span class="badge ' . ($mine ? 'info' : 'warn') . '" title="' . h(implode(' · ', $what)) . '">' . h(request_badge_text($n, $mine)) . '</span>';
 }
 
 // the open requests and the maps of the players' difficulty this visitor may decide (the badge of the moderation's
@@ -163,7 +253,7 @@ function requests_maps_open_count(): int
 }
 
 // The map of a request as the server knows it, or a refusal: for the rotation a map file of the server's
-// folders that the rotation does not have yet, for coop a map of Climb that is not coop yet.
+// folders that the rotation does not have yet, for a kind of map one that is not of it yet (played or not).
 function request_map(int $sid, string $kind, string $map): string
 {
     // a map of the rotation, by the name the rotation has
@@ -183,10 +273,10 @@ function request_map(int $sid, string $kind, string $map): string
         if (rotation_has($sid, $name)) throw new CommunityRefusal(409, t('req_in_rotation'));
         return $name;
     }
-    if (!coop_requests_on($sid)) throw new CommunityRefusal(404, t('req_no_coop'));
-    $climb = climb_map_kind($sid, $map);
+    if (!climb_marks_on($sid)) throw new CommunityRefusal(404, t('req_no_marks'));
+    $climb = climb_map_mark($sid, $map);
     if ($climb === null) throw new CommunityRefusal(404, t('fav_no_map'));
-    if ($climb['kind'] === 'coop') throw new CommunityRefusal(409, t('req_is_coop'));
+    if ($climb['kind'] === $kind) throw new CommunityRefusal(409, t('req_is_mark', climb_kind_word($kind)));
     return $climb['name'];
 }
 
@@ -199,7 +289,7 @@ function request_make(int $sid, string $kind, string $map): array
     // a request of teleports comes with its proposal from the editor (tele_propose)
     if (!in_array($kind, request_kinds(), true) || $kind === 'tele' || $kind === 'telefix') throw new CommunityRefusal(400, t('failed'));
     $s = community_settings();
-    if (!$s[['rotation'=>'req_rotation', 'unrotate'=>'req_unrotate', 'coop'=>'req_coop'][$kind]]) throw new CommunityRefusal(403, t('req_off'));
+    if (!$s[request_is_mark($kind) ? 'req_coop' : 'req_' . $kind]) throw new CommunityRefusal(403, t('req_off'));
     $name = request_map($sid, $kind, $map);
     $target = mb_strtolower($name, 'UTF-8');
     return community_atomic(static function () use ($viewer, $s, $sid, $kind, $name, $target) {
@@ -230,8 +320,7 @@ function request_make(int $sid, string $kind, string $map): array
         $id = (int) db()->lastInsertId();
         $added = q('INSERT IGNORE INTO zs_web_request_votes (request_id, owner, created) VALUES (?, UNHEX(?), ?)', [$id, $viewer['owner'], $now])->rowCount();
         $votes = (int) val('SELECT COUNT(*) FROM zs_web_request_votes WHERE request_id=?', [$id]);
-        $message = !$added ? t('req_already') : t($votes > 1 ? ($kind === 'unrotate' ? 'req_supported_unrotate' : 'req_supported') : 'req_sent_' . $kind, $name);
-        return ['id'=>$id, 'votes'=>$votes, 'message'=>$message, 'badge'=>request_badge($kind, $votes)];
+        return ['id'=>$id, 'votes'=>$votes, 'message'=>$added ? request_text($votes > 1 ? 'supported' : 'sent', $kind, $name) : t('req_already')];
     });
 }
 
@@ -240,12 +329,6 @@ function request_badge_text(int $votes, bool $mine): string
     return $mine ? ($votes > 1 ? t('req_badge_mine_n', $votes) : t('req_badge_mine')) : t('req_badge_n', $votes);
 }
 
-// what stands in place of the button once the player asked (or supported the request of others)
-function request_badge(string $kind, int $votes): string
-{
-    return '<span class="badge info request-badge" title="' . h(t($kind === 'unrotate' ? 'req_wait_hint_admin' : 'req_wait_hint')) . '">' . site_icon($kind === 'coop' ? 'teams' : 'pending') . ' '
-        . h($kind === 'coop' ? t('req_coop_waiting', $votes) : request_badge_text($votes, true)) . '</span>';
-}
 
 // the players of a request (owners in hex)
 function request_voters(int $id): array
@@ -324,15 +407,14 @@ function request_decide(int $id, bool $approve, string $reason, array $actor): s
             }
             return t('req_approved_rotation', $name);
         }
-        $climb = climb_map_kind($sid, $name);
+        $climb = climb_map_mark($sid, $name);
         if ($climb === null) throw new CommunityRefusal(404, t('fav_no_map'));
-        if ($climb['kind'] === 'coop') {
-            requests_close_for($sid, 'coop', $climb['name'], $actor, '', 'ok');
+        if ($climb['kind'] === $kind) {
+            requests_close_for($sid, $kind, $climb['name'], $actor, '', 'ok');
             return t('req_was_done', $name);
         }
-        $decision = climb_decision_add($sid, 'kind', $climb['name'], 'coop', $actor[2] . ($type === 'mod' ? ' (mod)' : ''));
-        requests_close_for($sid, 'coop', $climb['name'], $actor, 'd' . $decision);
-        return t('req_approved_coop', $name);
+        climb_mark_set($sid, $climb['name'], $kind, $actor);
+        return request_text('approved', $kind, $name);
     });
 }
 
@@ -371,19 +453,20 @@ function rotation_add_map(int $sid, string $name, array $actor, int $request = 0
     return $id;
 }
 
-// takes $name out of the rotation of $sid for an approved request: the removal of Admin -> Maplist (it waits
-// ROTATION_UNDO_SECONDS in the game host's inbox; "Restore" there cancels it) and its log. One job a request: the
+// takes $name out of the rotation of $sid (an admin, an approved request): the removal of Admin -> Maplist (it waits
+// ROTATION_UNDO_SECONDS in the game host's inbox; "Restore" cancels it) and its log. One job a request: the
 // decision's transaction may run again. The job's id.
-function rotation_remove_map(int $sid, string $name, array $actor, int $request, int $votes): string
+function rotation_remove_map(int $sid, string $name, array $actor, int $request = 0, int $votes = 0): string
 {
     $dir = rotation_dir($sid);
     $catalog = rotation_catalog($sid);
     if (!$dir || !$catalog) throw new DomainException(rot_label('This server has no rotation the website changes.', 'Ten serwer nie ma rotacji zmienianej przez stronę.'));
-    $id = request_job_id($sid, $request);
-    if (!rotation_job_known($dir, $id)) {
+    $id = $request > 0 ? request_job_id($sid, $request) : null;
+    if ($id === null || !rotation_job_known($dir, $id)) {
         $job = ['action'=>'remove', 'revision'=>(string) $catalog['revision'], 'name'=>$name, 'not_before'=>time() + ROTATION_UNDO_SECONDS];
         $id = rotation_queue($dir, $job, $id);
-        $entry = rotation_log_entry($dir, $catalog, $job) + ['job'=>$id, 'request'=>$request, 'votes'=>$votes];
+        $entry = rotation_log_entry($dir, $catalog, $job) + ['job'=>$id];
+        if ($request > 0) $entry += ['request'=>$request, 'votes'=>$votes];
         if ($actor[0] !== 'admin') $entry['who'] = $actor[2] . ' (mod)';
         rotation_log($sid, $entry);
     }
@@ -472,17 +555,19 @@ function requests_sync(): void
                 }
             }
             if (has_table('zs_climb_maps') && has_table('zs_climb_decisions')) {
-                // the engine's tables and these may have been made with other default collations
-                foreach (rows("SELECT r.name FROM zs_web_requests r JOIN zs_climb_maps m ON m.server_id=r.server_id
-                    AND m.map_name=r.name COLLATE utf8mb4_general_ci WHERE r.server_id=? AND r.kind='coop' AND r.state='open' AND m.kind='coop'", [$sid]) as $r) {
-                    requests_close_for($sid, 'coop', (string) $r['name'], null, '', 'ok');
+                $marks = "'" . implode("','", array_intersect(REQUEST_MARKS, request_kinds())) . "'";
+                // a map without a row of Climb is a normal one. The engine's tables and these may have been made with other
+                // default collations
+                foreach (rows("SELECT r.name, r.kind, m.kind AS now FROM zs_web_requests r LEFT JOIN zs_climb_maps m ON m.server_id=r.server_id
+                    AND m.map_name=r.name COLLATE utf8mb4_general_ci WHERE r.server_id=? AND r.kind IN ($marks) AND r.state='open'", [$sid]) as $r) {
+                    if ((string) ($r['now'] ?? 'normal') === (string) $r['kind']) requests_close_for($sid, (string) $r['kind'], (string) $r['name'], null, '', 'ok');
                 }
-                foreach (rows("SELECT r.id, r.name, d.result FROM zs_web_requests r JOIN zs_climb_decisions d ON d.id=CAST(SUBSTRING(r.job,2) AS UNSIGNED)
-                    WHERE r.server_id=? AND r.kind='coop' AND r.state='approved' AND r.result='' AND r.job LIKE 'd%' AND r.decided_at>?
+                foreach (rows("SELECT r.id, r.name, r.kind, d.result FROM zs_web_requests r JOIN zs_climb_decisions d ON d.id=CAST(SUBSTRING(r.job,2) AS UNSIGNED)
+                    WHERE r.server_id=? AND r.kind IN ($marks) AND r.state='approved' AND r.result='' AND r.job LIKE 'd%' AND r.decided_at>?
                     AND d.applied_at IS NOT NULL", [$sid, $now - REQUEST_RESULT_DAYS * 86400]) as $r) {
                     $result = (string) $r['result'];
                     if (str_starts_with($result, 'ok')) q("UPDATE zs_web_requests SET result='ok' WHERE id=?", [(int) $r['id']]);
-                    else request_failed((int) $r['id'], $sid, 'coop', (string) $r['name'], $result);
+                    else request_failed((int) $r['id'], $sid, (string) $r['kind'], (string) $r['name'], $result);
                 }
             }
             // the runners hear of the decisions the game applied to their runs (lib/run_review.php)
@@ -498,7 +583,7 @@ function requests_sync(): void
                 $done = match ($kind) {
                     'rotation' => rotation_ready($sid) && rotation_has($sid, $name),
                     'unrotate' => rotation_ready($sid) && !rotation_has($sid, $name),
-                    default => (climb_map_kind($sid, $name)['kind'] ?? '') === 'coop',
+                    default => request_is_mark($kind) && (climb_map_kind($sid, $name)['kind'] ?? 'normal') === $kind,
                 };
                 if ($done) {
                     q("UPDATE zs_web_requests SET result='ok' WHERE id=?", [(int) $r['id']]);
@@ -565,78 +650,28 @@ function requests_mine_any(string $owner): bool
     return requests_ready() && val('SELECT 1 FROM zs_web_request_votes WHERE owner=UNHEX(?) LIMIT 1', [$owner]) !== null;
 }
 
-// The note of the admin's tabs (Map rotation, Maps): the open requests of $kind for $sid, a link to decide them.
+// The note of the admin's tabs (Map rotation, Maps): the open requests of $kind for $sid ('marks': those about the kind of a
+// map), a link to decide them.
 function requests_admin_note(int $sid, string $kind): string
 {
     if (!requests_ready()) return '';
-    $n = (int) val("SELECT COUNT(*) FROM zs_web_requests WHERE server_id=? AND kind=? AND state='open'", [$sid, $kind]);
+    $kinds = $kind === 'marks' ? array_values(array_intersect(REQUEST_MARKS, request_kinds())) : [$kind];
+    $n = (int) val("SELECT COUNT(*) FROM zs_web_requests WHERE server_id=? AND kind IN (" . implode(',', array_fill(0, count($kinds), '?')) . ") AND state='open'",
+        array_merge([$sid], $kinds));
     if (!$n) return '';
-    return '<div class="note info request-note">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload') . ' ' . h(t('req_admin_note_' . $kind, $n))
+    return '<div class="note info request-note">' . site_icon($kind === 'marks' ? 'maps' : request_icon($kind)) . ' ' . h(t('req_admin_note_' . $kind, $n))
         . ' <a href="' . h(url(['s'=>$sid, 'p'=>'moderate', 't'=>'requests', 'kind'=>$kind, 'fs'=>$sid])) . '">' . h(t('req_admin_open')) . '</a></div>';
 }
 
-// ---------------- the buttons ----------------
-
-// The rotation's button of a map for this visitor ('' for none): an admin adds or removes it, a moderator (when
-// mod_rotation) adds it, a player asks for it or supports the request of others. $in: the map is in the
-// rotation (null: look); $request: requests_open_for()'s entry of the map (false: look).
-function map_rotation_action(int $sid, string $name, ?bool $in = null, $request = false): string
+// the icon of a request's kind, and of the kind of a map it asks for (site_icon)
+function request_icon(string $kind): string
 {
-    if (all_servers_view() || (!is_admin() && community_viewer() === null) || !rotation_ready($sid)) return '';
-    $in ??= rotation_has($sid, $name);
-    if (is_admin()) return rotation_button($sid, $name, rotation_index($sid)['revision'], $in);
-    // a map of the rotation: a player may ask to take it out (the map's own page, not the rows of a list)
-    if ($in) return $request === false ? map_unrotate_action($sid, $name) : '';
-    $server = registered_servers()[$sid]['name'] ?? '';
-    if (rotation_can_add()) {
-        return rotation_texts() . '<form method="post" class="rotation-action" data-rotation-add data-map="' . h($name) . '"'
-            . ' data-title="' . h(t('rot_add_title')) . '" data-question="' . h(t('rot_add_question', $name, $server)) . '" data-ok="' . h(t('rot_add')) . '"'
-            . ' action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">' . csrf_field()
-            . '<input type="hidden" name="op" value="rotation_add">'
-            . '<input type="hidden" name="name" value="' . h($name) . '"><input type="hidden" name="back" value="' . h(community_here()) . '">'
-            . '<button class="btn small" name="action" value="add">' . site_icon('add') . ' ' . h(t('rot_add')) . '</button></form>';
-    }
-    if (!requests_ready() || !community_set('req_rotation')) return '';
-    if ($request === false) $request = requests_open_for($sid, 'rotation', [$name])[mb_strtolower($name, 'UTF-8')] ?? null;
-    if (is_array($request) && $request['mine']) return request_badge('rotation', $request['votes']);
-    return request_form($sid, 'rotation', $name, is_array($request) ? (int) $request['votes'] : 0, $server);
-}
-
-// "Mark as coop" for a player on a map of Climb that is not coop ('' otherwise)
-function map_coop_action(int $sid, string $name, string $kind): string
-{
-    if (all_servers_view() || $kind === 'coop' || !requests_ready() || !community_set('req_coop') || !coop_requests_on($sid)) return '';
-    if (community_viewer() === null) return '';
-    $request = requests_open_for($sid, 'coop', [$name])[mb_strtolower($name, 'UTF-8')] ?? null;
-    if (is_array($request) && $request['mine']) return request_badge('coop', $request['votes']);
-    return request_form($sid, 'coop', $name, is_array($request) ? (int) $request['votes'] : 0, registered_servers()[$sid]['name'] ?? '');
-}
-
-// "Ask to take it out of the rotation" for a player on a map of the rotation ('' otherwise): a request of
-// the kind unrotate that others support and an admin decides; the badge once asked
-function map_unrotate_action(int $sid, string $name): string
-{
-    if (!community_ready() || !requests_ready() || !social_ready('unrotate') || !community_set('req_unrotate') || community_viewer() === null) return '';
-    $request = requests_open_for($sid, 'unrotate', [$name])[mb_strtolower($name, 'UTF-8')] ?? null;
-    if (is_array($request) && $request['mine']) return request_badge('unrotate', $request['votes']);
-    return request_form($sid, 'unrotate', $name, is_array($request) ? (int) $request['votes'] : 0, registered_servers()[$sid]['name'] ?? '');
+    return ['rotation'=>'add', 'unrotate'=>'delete', 'coop'=>'teams', 'nade'=>'nade', 'normal'=>'climbers', 'broken'=>'ban', 'tele'=>'tele', 'telefix'=>'tele'][$kind] ?? 'maps';
 }
 
 // the badge of a request's kind in the tables (Moderation, the player's requests)
 function request_kind_badge(string $kind): string
 {
-    return '<span class="badge ' . (['coop'=>'warn', 'unrotate'=>'bad'][$kind] ?? 'info') . '">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete', 'tele'=>'tele', 'telefix'=>'tele'][$kind] ?? 'upload')
+    return '<span class="badge ' . ($kind === 'unrotate' ? 'bad' : (request_is_mark($kind) ? 'warn' : 'info')) . '">' . site_icon(request_icon($kind))
         . ' ' . h(t('req_kind_' . $kind)) . '</span>';
-}
-
-function request_form(int $sid, string $kind, string $name, int $votes, string $server): string
-{
-    $label = $votes > 0 ? t('req_support', $votes) : t('req_' . $kind . '_btn');
-    $question = $votes > 0 ? t($kind === 'unrotate' ? 'req_support_question_unrotate' : 'req_support_question', $name) : t('req_' . $kind . '_question', $name, $server);
-    return '<form method="post" class="rotation-action request-form" data-request data-map="' . h($name) . '"'
-        . ' data-title="' . h(t('req_' . $kind . '_title')) . '" data-question="' . h($question) . '"'
-        . ' data-ok="' . h($votes > 0 ? t('req_support_ok') : t('req_send')) . '" action="' . h(url(['s'=>$sid, 'p'=>'community'])) . '">' . csrf_field()
-        . '<input type="hidden" name="op" value="request"><input type="hidden" name="kind" value="' . $kind . '">'
-        . '<input type="hidden" name="map" value="' . h($name) . '"><input type="hidden" name="back" value="' . h(community_here()) . '">'
-        . '<button class="btn small" type="submit">' . site_icon(['coop'=>'teams', 'unrotate'=>'delete'][$kind] ?? 'upload') . ' ' . h($label) . '</button></form>';
 }

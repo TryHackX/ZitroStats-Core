@@ -50,7 +50,7 @@ WEB_RIGHTS = {
     'zs_web_member_privacy':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_uploads':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_lists':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_list_items':'SELECT,INSERT,DELETE', 'zs_web_list_pins':'SELECT,INSERT,DELETE',
     'zs_web_follows':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_follow_marks':'SELECT,INSERT,UPDATE,DELETE',
-    'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
+    'zs_web_list_hits':'SELECT,INSERT,DELETE', 'zs_web_rotation_stats':'SELECT,INSERT,UPDATE', 'zs_web_tier_votes':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_tier_reviews':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_upload_maps':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_profile_links':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_chat_lines':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comments':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_comment_votes':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_threads':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_messages':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_pm_typing':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_friends':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_blocks':'SELECT,INSERT,UPDATE,DELETE', 'zs_web_content_reports':'SELECT,INSERT,UPDATE,DELETE',
     'zs_web_member_profiles':'SELECT,INSERT,UPDATE,DELETE',
@@ -315,7 +315,7 @@ def check_fresh_server_id(cur, args, tables):
                               'zs_web_run_totals', 'zs_web_run_plays', 'zs_web_run_reports', 'zs_web_map_reports',
                               'zs_web_account_reports', 'zs_account_places',
                               'zs_web_favorites', 'zs_web_member_ratings', 'zs_web_requests', 'zs_web_notifications',
-                              'zs_web_uploads', 'zs_web_lists', 'zs_web_follows', 'zs_web_follow_marks',
+                              'zs_web_uploads', 'zs_web_lists', 'zs_web_rotation_stats', 'zs_web_follows', 'zs_web_follow_marks',
                               'zs_web_tier_votes', 'zs_web_tier_reviews', 'zs_web_upload_maps', 'zs_web_profile_links',
                               'zs_web_chat_lines', 'zs_web_comments', 'zs_web_content_reports', 'zs_web_member_profiles']
     for table in sorted(tables.intersection(scoped)):

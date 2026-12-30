@@ -47,3 +47,10 @@ SET @zs_sql=IF(NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY t
     AND column_name='kind' AND column_type LIKE '%''telefix''%'),
   'DO 0',"ALTER TABLE zs_web_requests MODIFY kind ENUM('rotation','coop','unrotate','tele','telefix') NOT NULL");
 PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;
+
+-- And two about the kind of a map of Climb beside coop (7.29.0): nade and normal. Here, because the values are only appended.
+SET @zs_sql=IF(NOT EXISTS(SELECT 1 FROM information_schema.tables WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_requests')
+  OR EXISTS(SELECT 1 FROM information_schema.columns WHERE BINARY table_schema=BINARY DATABASE() AND table_name='zs_web_requests'
+    AND column_name='kind' AND column_type LIKE '%''normal''%'),
+  'DO 0',"ALTER TABLE zs_web_requests MODIFY kind ENUM('rotation','coop','unrotate','tele','telefix','nade','normal') NOT NULL");
+PREPARE zs_stmt FROM @zs_sql; EXECUTE zs_stmt; DEALLOCATE PREPARE zs_stmt;

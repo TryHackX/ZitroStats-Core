@@ -17,12 +17,13 @@ function row(string $sql, array $args = []): ?array { return rows($sql, $args)[0
 function val(string $sql, array $args = []): mixed { $r = row($sql, $args); return $r === null ? null : reset($r); }
 function t(string $key, ...$args): string { return $key . ($args ? ':' . implode(',', $args) : ''); }
 function cfg(string $key, $default = null) { return $default; }
+function cached_for(string $what, int $seconds, callable $calculate): array { return $calculate(); }
 function site_icon(string $key): string { return ''; }
 function all_servers_view(): bool { return $GLOBALS['every'] ?? false; }
 function registered_servers(): array { return [1 => ['name' => 'Fights', 'mode' => 'rscs']]; }
 function server_scope_param(): string { return '1'; }
 function has_table(string $t): bool { return true; }
-function has_column(string $t, string $c): bool { return $c !== 'rank_pos' || $GLOBALS['ranks']; }
+function has_column(string $t, string $c): bool { return $c !== 'data' && ($c !== 'rank_pos' || $GLOBALS['ranks']); }
 require __DIR__ . '/../../website/lib/util.php';
 require __DIR__ . '/../../website/lib/stats.php';
 require __DIR__ . '/../../website/pages/players.php';

@@ -64,6 +64,8 @@ return [
     'motion_no_positions' => ['No player positions available yet', 'Pozycje graczy nie są jeszcze dostępne'],
     'live_chat' => ['Chat', 'Czat'],
     'live_chat_empty' => ['Nobody has written in the public chat lately.', 'Na czacie publicznym nikt ostatnio nie pisał.'],
+    'live_chat_off' => ['This server does not send its public chat to the website. To show it here set WebLiveChat = 1 in the section [MySQL] of its settings.ini and type /zs_reload. Only admins see this note.',
+        'Ten serwer nie wysyła czatu na stronę. Żeby był widoczny, ustaw WebLiveChat = 1 w sekcji [MySQL] w jego settings.ini i wpisz /zs_reload. Tę uwagę widzą tylko admini.'],
     'live_chat_spec' => ['spectator', 'obserwator'],
     'long_day' => ['%1$s, %3$s %2$d, %4$d', '%1$s, %2$d %3$s %4$d'],
     'long_day_names' => ['Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday', 'niedziela|poniedziałek|wtorek|środa|czwartek|piątek|sobota'],

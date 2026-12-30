@@ -19,8 +19,8 @@ function admin_system(): void
 {
     page_head(t('sys_title'), 'admin');
     admin_tabs('system');
-    echo '<h1>' . site_icon('system') . ' ' . h(t('sys_title')) . '</h1><div class="sys-grid">';
-    $off = '';      // what is switched off has nothing to say: last
+    echo '<h1>' . site_icon('system') . ' ' . h(t('sys_title')) . '</h1>';
+    $cards = $off = [];      // what is switched off has nothing to say: last
     foreach (['sys_fights', 'sys_af_servers', 'sys_af_archive', 'sys_decisions', 'sys_queues', 'sys_media', 'sys_mail', 'sys_shared'] as $fn) {
         try {
             $card = $fn();
@@ -28,16 +28,42 @@ function admin_system(): void
             error_log('ZitroStats website: ' . $fn . ': ' . $e->getMessage());
             $card = sys_card(substr($fn, 4), 'warning', t($fn . '_title'), 'bad', t('sys_unreadable'));
         }
-        if ($card['state'] === 'off') $off .= sys_card_html($card);
-        else echo sys_card_html($card);
+        if ($card['state'] === 'off') $off[] = $card;
+        else $cards[] = $card;
     }
-    echo $off . '</div>';
+    echo '<div class="sys-grid">';
+    foreach (sys_columns([...$cards, ...$off], 3) as $column) echo '<div class="sys-col">' . implode('', array_map('sys_card_html', $column)) . '</div>';
+    echo '</div>';
     try {
         echo sys_limits_preview();
     } catch (Throwable $e) {
         error_log('ZitroStats website: limits preview: ' . $e->getMessage());
     }
     page_foot();
+}
+
+// The cards in $n columns of about the same length: the longest first, each to the shortest column; within a column they keep
+// their order. The cards then grow to the end of their column (panel.css), so no gap is left under or between them.
+function sys_columns(array $cards, int $n): array
+{
+    $length = static fn(array $c): float => 3.0 + 2.4 * ceil(count($c['nums']) / 3) + 1.7 * count($c['lines']) + ($c['hint'] !== '' ? 2.5 : 0) + ($c['link'] ? 1.5 : 0);
+    $order = array_keys($cards);
+    usort($order, static fn(int $a, int $b): int => $length($cards[$b]) <=> $length($cards[$a]) ?: $a <=> $b);
+    $columns = array_fill(0, $n, []);
+    $total = array_fill(0, $n, 0.0);
+    foreach ($order as $i) {
+        $k = (int) array_search(min($total), $total, true);
+        $columns[$k][$i] = $cards[$i];
+        $total[$k] += $length($cards[$i]) + 1.2;
+    }
+    $columns = array_filter($columns);
+    foreach ($columns as $k => $column) {
+        ksort($column);
+        $columns[$k] = $column;
+    }
+    // the column of the first card stands first
+    usort($columns, static fn(array $a, array $b): int => array_key_first($a) <=> array_key_first($b));
+    return $columns;
 }
 
 // ---------------- the frame of a card ----------------
@@ -115,7 +141,8 @@ function sys_fights(): array
         $newest = $r['newest_at'] !== null ? (int) strtotime((string) $r['newest_at']) : 0;
         $age = $oldest > 0 ? max(0, (time() - $oldest) / 86400) : 0.0;
         $keep = (int) $r['keep_days'];
-        $parts = [t('sys_fights_size', fmt_num($used, 1), fmt_num($budget, 0)), t('sys_fights_age', fmt_num(floor($age)), $keep > 0 ? $keep : '∞')];
+        $parts = (int) $r['fights'] === 0 ? [t('sys_fights_none', fmt_num($budget, 0))]
+            : [t('sys_fights_size', fmt_num($used, 1), fmt_num($budget, 0)), t('sys_fights_age', fmt_num(floor($age)), $keep > 0 ? $keep : '∞')];
         // the days left: by size at the pace so far (a day of fights at least), by age until KeepDays
         $bySize = null;
         $span = $oldest > 0 && $newest > $oldest ? ($newest - $oldest) / 86400 : 0.0;
@@ -125,11 +152,11 @@ function sys_fights(): array
         if ($bySize !== null && ($byAge === null || $bySize <= $byAge)) $first = [$bySize, t('sys_fights_by_size')];
         elseif ($byAge !== null) $first = [$byAge, t('sys_fights_by_age')];
         else $first = null;
-        if ((int) $r['fights'] === 0) $left = t('sys_fights_empty');
+        if ((int) $r['fights'] === 0) $left = '';
         elseif ($first === null) $left = t('sys_fights_no_guess');
         elseif ($first[0] < 1) $left = t('sys_fights_trims', $first[1]);
         else $left = t('sys_fights_left', fmt_num(floor($first[0])), $first[1]);
-        $c['lines'][] = sys_line(sys_server_name((int) $r['server_id']), implode(' · ', $parts) . ' · ' . $left,
+        $c['lines'][] = sys_line(sys_server_name((int) $r['server_id']), implode(' · ', array_filter([...$parts, $left])),
             (int) $r['enabled'] === 1 ? 'ok' : 'off', (int) $r['enabled'] === 1 ? t('sys_on') : t('sys_off'));
     }
     if (!$c['lines']) return $c;
@@ -410,10 +437,10 @@ function sys_waiting_packages(): array
 
 // ---------------- the materials of the runs ----------------
 
-// the approved runs of the last SYS_MEDIA_DAYS days: with a replay (zs_climb_replays), with their own demo
-// (zs_climb_demos), both; the newest without one of them. Nothing is missing of a run whose files the game deleted (a
-// better run came, or it got old) or that ran with replays off (runs.replay 0), nor of one it could not record
-// (CRF_NO_REPLAY): these are counted apart
+// the approved runs of the last SYS_MEDIA_DAYS days: with a replay (zs_climb_replays) and their own demo (zs_climb_demos),
+// with one of them - either plays on the website - and the newest without both. Nothing is missing of a run whose files the
+// game deleted (a better run came, or it got old) or that ran with replays off (runs.replay 0), nor of one it could not
+// record (CRF_NO_REPLAY): these are counted apart
 function sys_media(): array
 {
     $c = sys_card('media', 'demo', t('sys_media_title'), 'ok', t('sys_ok'));
@@ -431,18 +458,16 @@ function sys_media(): array
         SUM($unrecorded) AS unrecorded, SUM(r.replay = 0) AS without $join $where", [$from]);
     $n = (int) ($s['n'] ?? 0);
     $unrecordedRuns = (int) ($s['unrecorded'] ?? 0);
-    $c['nums'] = [[t('sys_media_runs', SYS_MEDIA_DAYS), fmt_num($n)], [t('sys_media_both'), fmt_num((int) ($s['both_'] ?? 0))],
-        [t('sys_media_replay'), fmt_num((int) ($s['rep'] ?? 0))], [t('sys_media_demo'), fmt_num((int) ($s['dem'] ?? 0))],
+    $both = (int) ($s['both_'] ?? 0);
+    $c['nums'] = [[t('sys_media_runs', SYS_MEDIA_DAYS), fmt_num($n)], [t('sys_media_both'), fmt_num($both)],
+        [t('sys_media_replay'), fmt_num((int) ($s['rep'] ?? 0) - $both)], [t('sys_media_demo'), fmt_num((int) ($s['dem'] ?? 0) - $both)],
         [t('sys_media_gone'), fmt_num((int) ($s['without'] ?? 0) - $unrecordedRuns)], [t('sys_media_unrecorded'), fmt_num($unrecordedRuns)]];
-    $noReplay = '(r.replay = 1 AND p.run_id IS NULL)';
-    $noDemo = "(d.run_id IS NULL AND COALESCE(r.demo, '') <> '' AND (r.replay = 1 OR $unrecorded) AND r.run_date < ?)";
-    $demoBy = date('Y-m-d H:i:s', time() - SYS_DEMO_WAIT);
-    $gaps = rows("SELECT r.server_id, r.run_id, r.map_name, $noReplay AS no_replay, $noDemo AS no_demo $join $where AND ($noReplay OR $noDemo)
-        ORDER BY r.run_date DESC LIMIT 6", [$demoBy, $from, $demoBy]);
+    // nothing to watch of a run that should have something; its demo gets some time to come
+    $gaps = rows("SELECT r.server_id, r.run_id, r.map_name $join $where AND p.run_id IS NULL AND d.run_id IS NULL
+        AND (r.replay = 1 OR ($unrecorded AND COALESCE(r.demo, '') <> '')) AND r.run_date < ? ORDER BY r.run_date DESC LIMIT 6", [$from, date('Y-m-d H:i:s', time() - SYS_DEMO_WAIT)]);
     foreach ($gaps as $g) {
-        $miss = t((int) $g['no_replay'] ? ((int) $g['no_demo'] ? 'sys_media_no_both' : 'sys_media_no_replay') : 'sys_media_no_demo');
         $c['lines'][] = '<li><strong><a href="' . h(url(['p' => 'run', 'run' => (int) $g['run_id'], 's' => (int) $g['server_id']])) . '">#' . (int) $g['run_id'] . '</a></strong><span>'
-            . h((string) $g['map_name']) . '</span><span class="badge warn">' . h($miss) . '</span></li>';
+            . h((string) $g['map_name']) . '</span><span class="badge warn">' . h(t('sys_media_no_both')) . '</span></li>';
     }
     if ($gaps) {
         $c['state'] = 'warn';

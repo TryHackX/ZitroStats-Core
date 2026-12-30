@@ -64,7 +64,7 @@ $guest = network_html('guest', $all, 'kills');
 check(!str_contains($guest, 'class="presence"') && !str_contains($guest, 'time_climbed') && !str_contains($guest, 'play_time'), 'a guest: no presence, no play time, no time climbed');
 check(!str_contains($guest, 'st_kills') && !str_contains($guest, 'network-stat'), 'a guest: no figures and no table of one');
 check(!str_contains($guest, 'id="podium"') && !str_contains($guest, 'privacy_hidden_note'), 'a guest: no podium, no note');
-check(str_contains($guest, 'network_servers'), 'a guest: the servers of the profile stay');
+check(str_contains($guest, 'player_profiles') && !str_contains($guest, 'last_seen'), 'a guest: the servers of the profile stay, without the last visit');
 $owner = network_html('owner', $all, 'kills');
 check(str_contains($owner, 'class="presence"') && str_contains($owner, 'time_climbed') && str_contains($owner, 'play_time') && str_contains($owner, 'st_kills'),
     'the member (or an admin): everything');

@@ -49,6 +49,16 @@ function map_files_upload_targets(array $sids): array
     return $out;
 }
 
+// The servers $sids by the map files they stand on: [the server whose folder has them => the servers of $sids on it]. Servers
+// with shared map files stand on the files of their lead, every other one on its own.
+function map_files_groups(array $sids): array
+{
+    $out = [];
+    foreach ($sids as $sid) $out[map_files_upload_target((int) $sid)][] = (int) $sid;
+    ksort($out);
+    return $out;
+}
+
 // the other shared servers of a lead (its approval of a package ticks them at once); [] for any other server
 function map_files_members(int $sid): array
 {

@@ -2,7 +2,7 @@
 declare(strict_types=1);
 
 // p=maptools&map=: the tools of one map for the dialog of its preview (assets/app.js): the heart, the rating,
-// the download, the rotation (add it, or ask for it), coop for a map of Climb and its page. JSON {html};
+// the download, the window of what can be changed about it (lib/map_change.php) and its page. JSON {html};
 // the forms in it post where the map's page and the community's posts go.
 
 function page_maptools(): void
@@ -27,14 +27,12 @@ function page_maptools(): void
         echo json_encode(['html' => live_map_tools($sid, $name), 'map' => $name], JSON_THROW_ON_ERROR | JSON_UNESCAPED_UNICODE);
         return;
     }
-    $climb = climb_map_kind($sid, $name);
     $parts = [
         community_list_heart($sid, $name, null, 'map-tools-fav', false, true, 'pv'),
         list_add_button($sid, $name, 'map-tools-list'),
         '<div class="map-tools-rating">' . rating_widget('map', $name, ['p' => 'map', 'map' => $name], 'pv') . '</div>',
         map_download_link($sid, $name),
-        map_rotation_action($sid, $name),
-        $climb !== null ? map_coop_action($sid, $name, $climb['kind']) : '',
+        map_change_button($sid, $name),
         '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name])) . '">' . site_icon('maps') . ' ' . h(t('map_page')) . '</a>',
     ];
     $html = '<div class="map-tools">' . implode('', array_filter($parts, static fn(string $p): bool => $p !== '')) . '</div>';

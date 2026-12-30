@@ -14,6 +14,7 @@ function account_ids_by_name(string $find, int $max = 500): array
             $ids[(int) $r['profile_id']] = true;
         }
     }
+    foreach (array_keys(accounts_by_old_name([server_id()], $find)[server_id()] ?? []) as $id) $ids[(int) $id] = true;
     if (has_table('zs_climb_runs')) {
         foreach (rows('SELECT account_id FROM zs_climb_runs WHERE server_id = ? AND player_name LIKE ? '
             . 'GROUP BY account_id ORDER BY MAX(player_name = ?) DESC, MIN(player_name), account_id LIMIT ' . $max,
@@ -85,10 +86,11 @@ function page_search(): void
             . '<div class="scroll"><table class="list"><thead><tr><th>' . h(t('player')) . '</th><th class="r">' . h(t('points')) . '</th><th class="r">'
             . h(t('kills')) . '</th><th class="r">' . h(t('play_time')) . '</th><th class="r">' . h(t('climb')) . '</th><th class="r">'
             . h(t('last_seen')) . '</th></tr></thead><tbody>';
+        $before = accounts_by_old_name([$sid], $find);
         foreach ($show as $id) {
             $st = $stats[$id] ?? null;
             $cl = $climb[$id] ?? null;
-            echo '<tr><td>' . player_link($id, $names[$id]) . ' <span class="dim">#' . $id . '</span></td><td class="r mono">'
+            echo '<tr><td>' . player_link($id, $names[$id]) . ' <span class="dim">#' . $id . '</span>' . old_name_note($before, $sid, (int) $id) . '</td><td class="r mono">'
                 . ($st ? fmt_num($st['points']) : '-') . '</td><td class="r">' . ($st ? fmt_num($st['kills']) : '-') . '</td><td class="r">'
                 . ($st ? h(fmt_hours($st['playtime_sec'])) : '-') . '</td><td class="r">' . ($cl ? (int) $cl['maps'] . ' ' . h(mb_strtolower(t('maps'))) . ', '
                 . h(fmt_num($cl['pts'], 1)) : '-') . '</td><td class="r dim">' . ($st ? h(fmt_date($st['last_seen'], false)) : '-')

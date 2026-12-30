@@ -33,6 +33,7 @@ function is_admin(): bool { return false; }
 function site_icon(string $k): string { return ''; }
 function has_table(string $t): bool { return false; }
 function page_error(int $code, string $text): void { http_response_code($code); echo $text; }
+function rotation_hit(int $sid, string $kind): void { file_put_contents(__DIR__ . '/../hits.txt', "$sid $kind\n", FILE_APPEND); }
 if (isset($_GET['fpm'])) { function fastcgi_finish_request(): bool { return true; } }
 foreach (['servers', 'util', 'lang', 'site_settings', 'assets', 'thumb', 'pms', 'zipstream', 'allmaps', 'rotation', 'map_files', 'uploads'] as $lib) require ZS_ROOT . '/lib/' . $lib . '.php';
 $_SESSION = ['lang' => 'en'];
@@ -120,6 +121,7 @@ class RotationDownload(unittest.TestCase):
         headers, part = self.ask(ZIP % 1, 206, Range='bytes=50-', If_Range=headers['etag'])
         self.assertEqual((headers['content-range'], part), ('bytes 50-%d/%d' % (len(whole) - 1, len(whole)), whole[50:]))
         self.assertEqual(self.ask(ZIP % 1, 416, Range='bytes=%d-' % len(whole))[0]['content-range'], 'bytes */%d' % len(whole))
+        self.assertEqual((self.root / 'hits.txt').read_text(), '1 download\n' * 2, 'the ZIP and the TXT count, the rest of a broken download does not')
 
         # the game shuffles its list at every start: another archive at once, without reading a file again
         self.assertGreater(self.state()['total'], 0)

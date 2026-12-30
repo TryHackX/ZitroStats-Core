@@ -41,6 +41,7 @@ function site_pages(): array
         'climbers' => [t('nav_climbers'), 0, 'ranks'],
         'recent' => [t('nav_recent'), 0, 'recent'],
         'players' => [t('nav_players'), 1, 'ranks'],
+        'mapranks' => [t('mr_title'), 'maps', 'ranks', t('nav_maps')],
         'weapons' => [t('nav_weapons'), 1, 'ranks'],
         'seasons' => [t('seasons_title'), 1, 'ranks'],
         'server' => [t('nav_server'), 2, 'server', t('menu_server_now')],
@@ -179,7 +180,7 @@ function server_switch_url(): string
     if ($page === 'allmaps' && !isset(site_pages()['allmaps'])) $page = 'maps';
     if ($page === 'fights' && !$all && !fl_on(server_id())) $page = 'server';
     if ($all && in_array($page, ['fights', 'server', 'demo'], true)) $page = 'home';
-    $keep = ['maps' => ['t', 'q'], 'maplist' => ['q'], 'lists' => [], 'players' => ['q'], 'search' => ['q'], 'seasons' => [], 'climbers' => [], 'recent' => [], 'weapons' => [],
+    $keep = ['maps' => ['t', 'q'], 'mapranks' => [], 'maplist' => ['q'], 'lists' => [], 'players' => ['q'], 'search' => ['q'], 'seasons' => [], 'climbers' => [], 'recent' => [], 'weapons' => [],
         'allmaps' => [], 'server' => [], 'fights' => [], 'demo' => [], 'visitors' => [], 'privacy' => [], 'stolen' => [], 'account' => ['tab'], 'notifications' => [], 'messages' => [],
         'requests' => [], 'moderate' => ['t']][$page] ?? null;
     if ($keep === null) return url();

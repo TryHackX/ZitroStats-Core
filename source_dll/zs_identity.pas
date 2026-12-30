@@ -2028,7 +2028,7 @@ end;
 
 { The sources wrong passwords on account P are counted for, each on its own: the computer and the
   network of the session. A computer of the account itself counts as itself on this network only,
-  so neither somebody else in the same network nor a copy of its HWID elsewhere locks the owner. }
+  so neither somebody else in the same network nor the same HWID in another one locks the owner. }
 function TIdentityManager.SourceKeys(Slot: LongInt; const P: TPlayerProfile): TStringArray;
 var
   S: ^TSlotIdentity;
@@ -2110,8 +2110,8 @@ end;
   of its own source, or the lock of the whole account after many wrong passwords from everywhere;
   a time that has passed means no lock. The lock of the whole account does not stop the computer
   the account last played on after a login, on the network (/24) it played from: wrong passwords
-  of others do not lock the owner out. A copy of that HWID on another network does not pass, and
-  its own failures still lock its own source. }
+  of others do not lock the owner out. The same HWID on another network does not pass, and its own
+  failures still lock its own source. }
 function TIdentityManager.LoginLockEnd(Slot, Index: LongInt): Double;
 var
   P: PPlayerProfile;
@@ -2946,8 +2946,8 @@ begin
 end;
 
 { A player who reported the account of this computer (/stolen) plays on one of their own until an admin decides: what
-  they play counts, and it goes along when the account comes back (LoginSucceeded). Whoever took an account over with
-  a copy of the computer's ID stops nobody from playing this way. }
+  they play counts, and it goes along when the account comes back (LoginSucceeded). Whoever took an account over stops
+  nobody from playing this way. }
 procedure TIdentityManager.PlayOwn(Slot: LongInt);
 var
   Own: LongInt;
@@ -2994,8 +2994,8 @@ end;
 
 { "/stolen": the player says that somebody took an account of theirs over, or that they lost it with their old computer. It
   opens nothing: the player gets a code, tells the rest with it on the website, and an admin compares that with what the
-  server knows. When the admin gives the account back, the code is its password (ReturnAccount) - so neither the one
-  who took it nor a copy of the computer's ID gets in again. The report is about the account that waits for its password
+  server knows. When the admin gives the account back, the code is its password (ReturnAccount) - so the one who took it
+  does not get in again. The report is about the account that waits for its password
   here, or the one reported from here before (a new code for that report); else its player chooses the account on the
   website. Names are free, so the game does not ask for one: a name typed after the command only starts the search there. }
 procedure TIdentityManager.CmdStolen(Slot: LongInt; const W: TStringArray);

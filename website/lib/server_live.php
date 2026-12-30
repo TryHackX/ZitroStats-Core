@@ -90,8 +90,8 @@ function live_chat_merge(array $chat, array $web): array
 }
 
 // The lines with the account of the one who wrote each ('pid'), for the link to the profile. The game names it since 7.26.0;
-// an older line, and one written on the website, belongs to the only account of the server with that name - to nobody when
-// two accounts have it.
+// an older line, and one written on the website, belongs to the only account of the server with that name, or that had it
+// before - to nobody when two accounts have it.
 function live_chat_people(int $sid, array $lines): array
 {
     $names = [];
@@ -105,8 +105,14 @@ function live_chat_people(int $sid, array $lines): array
         foreach (rows('SELECT name, MIN(profile_id) AS id, COUNT(*) AS n FROM zs_players WHERE server_id = ? AND name IN (' . implode(',', array_fill(0, count($names), '?'))
             . ') GROUP BY name', [$sid, ...$names]) as $r) {
             if ((int) $r['n'] === 1) $ids[(string) $r['name']] = (int) $r['id'];
+            else $ids[(string) $r['name']] = 0;
         }
-        return $ids;
+        // somebody who has changed the name since: the only account that played under it
+        foreach (array_slice(array_diff($names, array_map('strval', array_keys($ids))), 0, 10) as $name) {
+            $had = accounts_by_old_name([$sid], $name, true)[$sid] ?? [];
+            if (count($had) === 1) $ids[$name] = (int) array_key_first($had);
+        }
+        return array_filter($ids);
     });
     foreach ($lines as $k => $l) if (!isset($l['pid']) && isset($ids[$l['name']])) $lines[$k]['pid'] = $ids[$l['name']];
     return $lines;
@@ -167,6 +173,15 @@ function server_chat_published(): bool
         if (live_chat_lines(json_decode((string) $r['data'], true), (int) $r['server_id']) !== null) return true;
     }
     return false;
+}
+
+// the map being played and the one after it ('map', 'next'), those the last fresh sample of the server names
+function server_live_maps(int $sid): array
+{
+    if (!has_table('zs_server_live')) return [];
+    $data = val('SELECT data FROM zs_server_live WHERE server_id = ? AND ttl_seconds >= TIMESTAMPDIFF(SECOND, sampled_at, UTC_TIMESTAMP())', [$sid]);
+    $live = $data === null || $data === false ? null : live_sample($data, $sid);
+    return $live === null ? [] : array_filter(['map' => (string) $live['map'], 'next' => (string) $live['next']], static fn(string $m): bool => $m !== '');
 }
 
 // the server sends the positions of its players (the live map): its last sample says so ([MySQL] WebLiveMotion)
@@ -411,7 +426,8 @@ function server_last_players(int $sid): array
 // begins at its end (style.css), so the newest is in view without a script too
 function live_chat_section(int $sid, ?array $chat): string
 {
-    if ($chat === null) return '';
+    // a server that sends no chat: whoever can switch it on reads how
+    if ($chat === null) return is_admin() ? '<p class="note info small sl-nochat">' . site_icon('chat') . '<span>' . h(t('live_chat_off')) . '</span></p>' : '';
     $lines = live_chat_form($sid, live_chat_html(live_chat_people($sid, live_chat_merge($chat, webchat_recent($sid))), community_can_moderate() ? t('chat_remove') : '', $sid));
     $form = webchat_form($sid);
     return '<section class="sl-chat" aria-label="' . h(t('live_chat')) . '"><h3>' . site_icon('chat') . h(t('live_chat')) . '</h3><div class="sl-lines" role="log" tabindex="0" aria-label="' . h(t('live_chat')) . '">'

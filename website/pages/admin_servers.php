@@ -45,9 +45,7 @@ function admin_servers(): void
                 $done = [];
                 $policy = rotation_policy($sid);
                 if ((string) $policy['group'] !== $group) {
-                    $policy = ['group'=>$group] + $policy;
-                    write_site_file('map-uploads-'.$sid.'.json', json_encode($policy, JSON_THROW_ON_ERROR));
-                    rotation_log($sid, ['what'=>'policy','detail'=>$policy]);
+                    rotation_policy_save($sid, ['group'=>$group] + $policy);
                     $done[] = t('srv_uploads').': '.$groups[$group];
                 }
                 if ($files !== '' && map_files_worker_ok($sid) && map_files_set($sid, $files === 'shared')) {
@@ -113,12 +111,13 @@ function admin_servers(): void
         $save = t('srv_row_save', $server['name']);
         $files = map_files_cell((int)$id, (string)$server['name'], $form);
         $filesValue = map_files_worker_ok((int)$id) ? t(in_array((int)$id, map_files_shared(), true) ? 'mf_shared' : 'mf_own') : '-';
-        // a shared server that is not the lead sends its packages to the lead, under the lead's policy
-        $lead = map_files_upload_target((int)$id);
+        // servers with shared map files have one setting: a change in the row of one is a change for all of them
+        $with = in_array((int)$id, map_files_shared(), true) && count(map_files_shared()) > 1
+            ? implode(', ', array_map(static fn(int $s): string => (string)($registry[$s]['name'] ?? '#'.$s), array_diff(map_files_shared(), [(int)$id]))) : '';
         echo '<td class="registry-uploads-cell" data-label="'.h(t('srv_uploads')).'" data-v="'.h($groups[$group] ?? $group).'"><div class="registry-uploads">'
             .'<select name="group" form="'.$form.'" aria-label="'.h(t('srv_uploads').': '.$server['name']).'">'.$options.'</select>'
             .'<a href="'.h(url(['p'=>'admin','a'=>'maplist','s'=>(int)$id]).'#upload-policy').'">'.h(t('srv_uploads_limits')).'</a></div>'
-            .($lead !== (int)$id ? '<small class="dim registry-uploads-lead">'.site_icon('link').' '.h(t('srv_uploads_lead', (string)($registry[$lead]['name'] ?? '#'.$lead))).'</small>' : '').'</td>'
+            .($with !== '' ? '<small class="dim registry-uploads-lead">'.site_icon('link').' '.h(t('srv_uploads_lead', $with)).'</small>' : '').'</td>'
             .'<td class="registry-files-cell" data-label="'.h(t('mf_col')).'" data-v="'.h($filesValue).'"><form method="post" class="registry-uploads registry-row-form" id="'.$form.'" action="'.h(url($target)).'">'.csrf_field()
             .'<input type="hidden" name="action" value="uploads"><input type="hidden" name="sid" value="'.(int)$id.'">'.$files
             .'<button type="submit" class="small" title="'.h($save).'" aria-label="'.h($save).'">'.site_icon('save').'</button></form></td></tr>';

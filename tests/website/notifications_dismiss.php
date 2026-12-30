@@ -142,7 +142,7 @@ check(str_contains($lib, "q(\"DELETE FROM zs_web_notifications WHERE kind='req_h
 check(preg_match('/\nfunction notify_view\(.*?\n}\n/s', aft_source(__DIR__ . '/../../website/lib/notify.php'), $m) === 1, 'notify_view is in lib/notify.php');
 eval(str_replace('function notify_view(', 'function real_notify_view(', $m[0]));
 $leads = [];
-foreach (['rotation', 'coop', 'unrotate', 'tele', 'telefix'] as $kind) {
+foreach (['rotation', 'coop', 'nade', 'normal', 'unrotate', 'tele', 'telefix'] as $kind) {
     foreach (['req_ok_', 'req_no_', 'req_failed_'] as $answer) {
         $view = real_notify_view(['kind' => $answer . $kind, 'server_id' => 1, 'target' => 'ctf_X', 'detail' => '']);
         // the flag is the view of a kind it does not know (teleports never fail: the editor publishes them)
@@ -150,7 +150,7 @@ foreach (['rotation', 'coop', 'unrotate', 'tele', 'telefix'] as $kind) {
     }
 }
 check($leads['?p=requests'] === ['req_ok_rotation', 'req_no_rotation', 'req_failed_rotation', 'req_ok_coop', 'req_no_coop', 'req_failed_coop',
-    'req_ok_unrotate', 'req_no_unrotate', 'req_failed_unrotate', 'req_no_tele', 'req_no_telefix'], 'the decision of a request leads to My requests');
+    'req_ok_nade', 'req_no_nade', 'req_failed_nade', 'req_ok_normal', 'req_no_normal', 'req_failed_normal', 'req_ok_unrotate', 'req_no_unrotate', 'req_failed_unrotate', 'req_no_tele', 'req_no_telefix'], 'the decision of a request leads to My requests');
 check($leads['?s=1&p=map&map=ctf_X'] === ['req_ok_tele', 'req_ok_telefix'], 'published teleports lead to their map');
 act(['op' => 'clear', 'f' => '']);
 check((int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='aa'") === 0 && (int) val("SELECT COUNT(*) FROM zs_web_notifications WHERE owner='bb'") === 1,

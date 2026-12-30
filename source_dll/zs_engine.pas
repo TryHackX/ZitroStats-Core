@@ -1503,6 +1503,7 @@ type
     function WebSettingsRequest(const Admin, Hash, Payload: AnsiString; out Changes: AnsiString): AnsiString;
     property ClimbReviewPolicy: AnsiString read FReviewPolicy;
     property ClimbProtectionTicks: LongInt read FProtectionTicks;
+    function ClimbDecisionMap(const Name: AnsiString): LongInt;
     function ClimbWebMapDecision(const A, MapName, Value: AnsiString; out Msg: AnsiString): Boolean;
     function ClimbWebRankedBulk(const Value: AnsiString; out Msg: AnsiString): Boolean;
     { what main.pas needs for a climb server (ACT_CLIMB_MAP) }

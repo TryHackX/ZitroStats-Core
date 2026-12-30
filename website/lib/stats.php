@@ -127,6 +127,8 @@ const WEAPON_NAMES = [
     'flamebow' => 'Flamed Arrows', 'statgun' => 'Stationary Gun', 'nade' => 'Grenade', 'cluster' => 'Cluster Grenade', 'fists' => 'Fists',
 ];
 
+require_once __DIR__ . '/player_names.php';
+
 function stats_scope(bool $all): string
 {
     if (!$all) return 'p.server_id = ?';
@@ -288,8 +290,14 @@ function stats_list(array $cols, string $sort, bool $asc, string $find, bool $al
     $args = $all ? [] : [$sid];
     $having = '';
     if ($find !== '') {
-        if ($all) $having = ' HAVING MAX(p.name LIKE ?) = 1';
-        else $where .= ' AND p.name LIKE ?';
+        // by the names the accounts had before too (lib/player_names.php)
+        $old = [];
+        foreach (accounts_by_old_name($all ? array_keys(selected_servers()) : [$sid], $find) as $s => $list) {
+            foreach (array_keys($list) as $id) $old[] = "'" . (int) $s . ':' . (int) $id . "'";
+        }
+        $named = 'p.name LIKE ?' . ($old ? " OR CONCAT(p.server_id, ':', p.profile_id) IN (" . implode(',', $old) . ')' : '');
+        if ($all) $having = " HAVING MAX($named) = 1";
+        else $where .= " AND ($named)";
         $args[] = like($find);
     }
     // the figure sorted by; a figure made of others puts the players with too little of it behind, a

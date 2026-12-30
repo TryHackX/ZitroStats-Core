@@ -14,6 +14,7 @@ const STAYS = [
     'zs_web_member_events' => 'the history of the old account, kept as it happened',
     'zs_web_report_senders' => 'bans of senders by hash and network',
     'zs_web_requests' => 'names the account of the game, which follows the merge of the game',
+    'zs_web_rotation_stats' => 'views and downloads of the rotation of a server',
     'zs_web_run_plays' => 'views of a run, counted by a hash of the visitor',
     'zs_web_run_reports' => 'the sender is a hash that nothing else uses',
     'zs_web_run_totals' => 'numbers of a run',

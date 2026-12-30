@@ -20,11 +20,11 @@ $routes = [
     'climbers' => 'runs.php', 'recent' => 'runs.php', 'players' => 'players.php', 'player' => 'player.php',
     'demo' => 'demo.php', 'search' => 'search.php', 'weapons' => 'weapons.php', 'server' => 'server.php',
     'maplist'=>'maplist.php', 'allmaps'=>'allmaps.php', 'community'=>'community.php', 'moderate'=>'moderate.php', 'preview'=>'preview.php',
-    'maptools'=>'maptools.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'server.php', 'seasons'=>'seasons.php',
+    'maptools'=>'maptools.php', 'mapchange'=>'mapchange.php', 'webchat'=>'webchat.php', 'notifications'=>'notifications.php', 'api' => 'api.php', 'live' => 'server.php', 'seasons'=>'seasons.php',
     // a member's requests of maps, out of the page of notifications
     'requests' => 'my-requests.php',
     'login' => 'admin.php', 'logout' => 'admin.php', 'admin' => 'admin.php', 'account' => 'account.php',
-    'lists' => 'lists.php', 'list' => 'lists.php',
+    'lists' => 'lists.php', 'list' => 'lists.php', 'mapranks' => 'mapranks.php',
     // comments, friends, blocks and reports (POST, and the JSON of the scripts)
     'talk' => 'talk.php', 'messages' => 'messages.php',
     // a member's choice of e-mails and the one-click way out of them (pages/mail.php)

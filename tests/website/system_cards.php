@@ -111,15 +111,24 @@ $run(1, 13, ['demo' => 'a.sdm', 'replay' => 0, 'flag_bits' => CRF_NO_REPLAY]);  
 $run(1, 14, ['demo' => 'b.sdm', 'run_date' => $ago(3600)]);                                 // its map still runs
 $m = sys_media();
 same(['ok', []], [$m['state'], $m['lines']], 'nothing is missing');
-same(['4', '1', '2', '2', '1', '1'], array_column($m['nums'], 1), 'the runs, both files, replays, demos, those given up and those not recorded');
+same(['4', '1', '1', '1', '1', '1'], array_column($m['nums'], 1), 'the runs, both files, a replay alone, a demo alone, those given up and those not recorded');
 $run(1, 15, ['demo' => 'c.sdm']);
-$run(2, 16, ['run_date' => $ago(60)]);
+$run(2, 16, []);
 $run(1, 17, ['demo' => 'd.sdm', 'replay' => 0, 'flag_bits' => CRF_NO_REPLAY]);
+$run(1, 18, ['demo' => 'e.sdm']);                                                           // no demo came, but its replay plays
+q('INSERT INTO zs_climb_replays VALUES (1, 18, 9)');
+$run(1, 19, ['demo' => 'f.sdm', 'run_date' => $ago(60)]);                                   // its files may still come
 $m = sys_media();
 preg_match_all('~run=(\d+).*?badge warn">(.*?)<~s', implode('', $m['lines']), $gaps, PREG_SET_ORDER);
 $gaps = array_column($gaps, 2, 1);
 ksort($gaps);
-same(['warn', [15 => 'neither', 16 => 'no replay', 17 => 'no demo']], [$m['state'], $gaps], 'what is missing is told');
+same(['warn', [15 => 'nothing to watch', 16 => 'nothing to watch', 17 => 'nothing to watch']], [$m['state'], $gaps], 'the runs nobody can watch are told, those with a replay or a demo are not');
+
+// ---- the columns of the page: every card once, the longest on their own, the first card in the first column
+$card = static fn(string $id, int $lines): array => ['lines' => array_fill(0, $lines, 'x')] + sys_card($id, 'demo', $id, 'ok', 'OK');
+$columns = array_map(static fn(array $c): array => array_values(array_column($c, 'id')), sys_columns([$card('a', 2), $card('b', 11), $card('c', 3), $card('d', 2), $card('e', 4)], 3));
+same([['a', 'c'], ['b'], ['d', 'e']], $columns, 'three columns of about the same length');
+same([['a']], array_map(static fn(array $c): array => array_column($c, 'id'), sys_columns([$card('a', 1)], 3)), 'one card is one column');
 
 // ---- the fights
 $fights = static function (int $lost, int $days = 0) use ($db): array {
@@ -133,6 +142,10 @@ $fights = static function (int $lost, int $days = 0) use ($db): array {
     $c = sys_fights();
     return [$c['state'], $c['nums'][1][1], $c['hint']];
 };
+q("INSERT INTO zs_fight_state VALUES (1, 1, 0, 0, NULL, NULL, 0, 90, 2048)");
+same(['Climb' => 'no fight saved yet, the limit is ' . fmt_num(2048 * FL_BUDGET_SHARE) . ' MB'], $lines(sys_fights()), 'an empty log: no size, only its limit');
+q('DELETE FROM zs_fight_state');
+unlink(site_state_path('sys-fights-lost.json'));
 q("INSERT INTO zs_fight_state VALUES (1, 1, 10, 100, ?, ?, 4, 30, 100), (2, 1, 10, 100, ?, ?, 7, 30, 100)", [$ago(86400), $ago(60), $ago(86400), $ago(60)]);
 same(['ok', '11', ''], $fights(7), 'the first look: the number, no warning');
 $since = fmt_date(date('Y-m-d H:i:s', time() - 2 * 86400));

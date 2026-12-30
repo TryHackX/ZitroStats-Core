@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 // a condition on the column $col: the accounts with $find in a name (their name now, or a name they ran with);
 // [sql, args] - every match, in SQL, so a list of them is never cut short
+require_once __DIR__ . '/player_names.php';
+
 function account_match_sql(string $col, string $find): array
 {
     $parts = [];
@@ -11,6 +13,8 @@ function account_match_sql(string $col, string $find): array
     if (has_table('zs_players')) {
         $parts[] = "$col IN (SELECT profile_id FROM zs_players WHERE server_id = ? AND name LIKE ?)";
         array_push($args, server_id(), like($find));
+        $old = accounts_by_old_name([server_id()], $find)[server_id()] ?? [];
+        if ($old) $parts[] = "$col IN (" . implode(',', array_map('intval', array_keys($old))) . ')';
     }
     if (has_table('zs_climb_runs')) {
         $parts[] = "$col IN (SELECT account_id FROM zs_climb_runs WHERE server_id = ? AND player_name LIKE ?)";

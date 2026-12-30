@@ -1,6 +1,6 @@
 <?php
 // php tests/website/lost_accounts.php: the accounts of the game somebody lost (/stolen; lib/account_reports.php). What the player
-// tells is compared with what the server knows: the owner on the old network, somebody with a copy of the computer's ID, an
+// tells is compared with what the server knows: the owner on the old network, somebody else who took the account over, an
 // owner who moved, somebody who asks for an account that was given back already. The page of the player and the page of
 // the panel, the decision and the answers of the game, and the tables of the website as the library makes them.
 declare(strict_types=1);
@@ -72,7 +72,7 @@ function test_compare(): void
     same(['83.1.2', '2001:db8:1:2', '83.1.2', ''], [lost_net('83.1.2.77'), lost_net('2001:db8:1:2:3::1'), lost_net('::ffff:83.1.2.77'), lost_net('nonsense')], 'the network as the library keeps it');
     same(['83.1.2', '89.4.5', '91.6.7'], lost_nets_in("83.1.2.77, 89.4.5.*\n(91.6.7) 192.168.1.10 10.0.0.1 999.1.2.3 83.1.2.9 text"), 'the addresses in a text, without those of a home network');
 
-    // somebody with a copy of the computer's ID set a password three weeks ago; the owner asks from the old network
+    // somebody else set a password three weeks ago; the owner asks from the old network
     $stolen = [place('83.1.2', 800, 20, 300, ['refused' => 2, 'tried' => NOW - DAY]), place('95.9.9', 20, 3, 40)];
     [$v, $w] = verdict(report(), $stolen, ['last' => date('Y-m-d', NOW - 21 * DAY), 'ips' => '89.4.5.6']);
     same('yes', $v, 'the owner on the old network');

@@ -37,5 +37,6 @@ foreach ($names[1] as $name) {
     }
     check(count($changes) === preg_match_all('/\bMODIFY (?:COLUMN )?\w+ ENUM\s*\(/i', $sql), "$name: every change of a list is one of those");
 }
-check($grown >= 4 && $lists['zs_web_requests.kind'] === ['rotation', 'coop', 'unrotate', 'tele', 'telefix'], "$grown lists changed by a condition, the requests end with those about teleports");
+check($grown >= 5 && $lists['zs_web_requests.kind'] === ['rotation', 'coop', 'unrotate', 'tele', 'telefix', 'nade', 'normal'],
+    "$grown lists changed by a condition, the requests end with those about the kind of a map");
 echo "SQL lists grow OK\n";

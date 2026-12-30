@@ -12,7 +12,7 @@ uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
   SysUtils, Classes, Math, zs_types, zs_util, zs_db, zs_engine, zs_climbrec, zs_climb, zs_store, zs_config,
   zs_climb_live, zs_mem, zs_climb_replay, zs_climb_show, zs_fileio, zs_fields, zs_climb_histogram, zstream,
-  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele, zs_rules, zs_testkit, zs_testengine;
+  fpjson, jsonparser, base64, zs_geo, zs_demo, zs_commands, zs_tele, zs_rules, zs_maps, zs_testkit, zs_testengine;
 
 var
   Console: TStringList = nil;
@@ -4522,6 +4522,72 @@ begin
 end;
 
 { /removeolderthan says before /yes how many runs and records of maps go with the accounts }
+{ 7.29.0: the website marks a map nobody played yet; the maps list and the maps folder say that it is there }
+procedure TestUnplayedMarks;
+var
+  Lists, Folder, Said: AnsiString;
+  KeepList: TStringArray;
+  KeepOrder: TIntArray;
+  KeepFiles: TCatalogMapArray;
+  KeepKnown: Boolean;
+  M, Maps: LongInt;
+  Names: TStringArray;
+begin
+  EnterCriticalSection(Engine.StateLock);
+  try
+    KeepList := Engine.MV.List;
+    KeepOrder := Engine.MV.ListOrder;
+    KeepFiles := Engine.MV.Files.Maps;
+    KeepKnown := Engine.MV.FilesKnown;
+    Engine.MV.List := SplitMapList('Climb_Listed' + #10 + 'climb_other');
+    Engine.MV.ListOrder := ListOrderOf(Engine.MV.List);
+    SetLength(Engine.MV.Files.Maps, 1);
+    Engine.MV.Files.Maps[0].Name := 'Climb_InFolder';
+    Engine.MV.Files.Maps[0].Ext := '.pms';
+    Engine.MV.FilesKnown := True;
+    Engine.ClimbTakeDirty(False);
+    Maps := Engine.DB.MapCount;
+
+    Lists := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_listed', 'nade');
+    M := Engine.DB.FindMap('climb_listed', False);
+    Check('a map of the list nobody played is marked: ' + Lists, (Pos('ok: Climb_Listed is a nade map now', Lists) = 1) and (M >= 0));
+    Check('... under the name of the list, its first game still to come', (M >= 0) and (Engine.DB.Maps[M].MapName = 'Climb_Listed') and
+      (Engine.DB.Maps[M].ClimbType = CLIMB_TYPE_NADE) and (Engine.DB.Maps[M].FirstPlayedTime = 0) and (Engine.DB.Maps[M].LoadCount = 0));
+    Names := Engine.ClimbTakeDirty(False);
+    Check('... and the website gets its row', Engine.ClimbMapListed(M) and (Length(Names) >= 1) and (Names[0] = 'climb_listed'));
+
+    Folder := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_infolder', 'coop');
+    M := Engine.DB.FindMap('Climb_InFolder', False);
+    Check('a map of the folder too: ' + Folder, (Pos('ok: Climb_InFolder is a coop map now', Folder) = 1) and (M >= 0) and
+      (Engine.DB.Maps[M].ClimbType = CLIMB_TYPE_COOP));
+    Said := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_infolder', 'normal');
+    Check('back to normal: no row for a map without anything', (Pos('ok: ', Said) = 1) and not Engine.ClimbMapListed(M));
+
+    Said := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_nowhere', 'nade');
+    Check('a map the server does not have is refused, nothing is made: ' + Said, (Pos('refused: no map "climb_nowhere"', Said) = 1) and
+      (Engine.DB.FindMap('climb_nowhere', False) < 0) and (Engine.DB.MapCount = Maps + 2));
+    Said := Engine.ClimbWebDecision(0, 'kind', 'web', '', 'climb_listed', 'pink');
+    Check('a wrong kind changes nothing', (Pos('refused: the kind is', Said) = 1) and
+      (Engine.DB.Maps[Engine.DB.FindMap('climb_listed', False)].ClimbType = CLIMB_TYPE_NADE));
+    Engine.MV.FilesKnown := False;
+    SetLength(Engine.MV.Files.Maps, 0);
+    Check('before the folder is read only the list counts', Pos('refused: no map', Engine.ClimbWebDecision(0, 'tier', 'web', '', 'climb_unread', '3')) = 1);
+
+    Engine.MV.List := KeepList;
+    Engine.MV.ListOrder := KeepOrder;
+    Engine.MV.Files.Maps := KeepFiles;
+    Engine.MV.FilesKnown := KeepKnown;
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  { its first game }
+  Inc(CurTick, 300);
+  MapAfter('climb_listed');
+  Settle;
+  M := Engine.DB.FindMap('climb_listed', False);
+  Check('its first game is noted when it runs', (M >= 0) and (Engine.DB.Maps[M].FirstPlayedTime > 0) and (Engine.DB.Maps[M].LoadCount >= 1));
+end;
+
 procedure TestRemovedClimbers;
 var
   Before, After: TStringList;
@@ -6610,6 +6676,7 @@ begin
   TestNoReplaysNoReads;
   TestDecidedRuns;
   TestReplayFiles;
+  TestUnplayedMarks;
   TestRemovedClimbers;
   Engine.Free;
   TestNothingSaved(Root);

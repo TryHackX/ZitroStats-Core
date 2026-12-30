@@ -50,10 +50,11 @@ $js = str_replace("\r\n", "\n", (string) file_get_contents(__DIR__ . '/../../web
 $countdown = substr($js, (int) strpos($js, 'function countdown(form, button, answer)'), 4000);
 check(str_contains($countdown, "clearInterval(timer);\n      settle();"), 'the end of the countdown waits for the game host');
 check(str_contains($countdown, 'follow(form, answer.job, function (status, words) {') && str_contains($countdown, "if (status === 'ok') {"), 'it asks for the state of the job');
-// the panel is asked with a link, the page of the members with a form (a moderator who added a map)
+// the panel is asked with a link; the window of a map asks its own page (tests/website/map_change.php)
 $follow = substr($js, (int) strpos($js, 'function follow(form, job, tell)'), 1500);
-check(str_contains($follow, "address.searchParams.set('job', job)") && str_contains($follow, "options.body.set('op', 'rotation_state')"), 'both ways of asking');
-check(str_contains((string) file_get_contents(__DIR__ . '/../../website/pages/community.php'), "\$op === 'rotation_state'"), 'the page of the members answers it');
+check(str_contains($follow, "address.searchParams.set('job', job)"), 'the panel is asked with a link');
+$window = substr($js, (int) strpos($js, 'function setupMapChange()'), 9000);
+check(str_contains($window, "'job'") && str_contains((string) file_get_contents(__DIR__ . '/../../website/pages/mapchange.php'), "'job'"), 'and the window asks its page');
 check(substr_count($countdown, 'rotation-done') === 1 && strpos($countdown, 'rotation-done') > strpos($countdown, "if (status === 'ok') {"),
     '"Removed" only after the answer ok');
 check(str_contains($countdown, 'T.unconfirmed') && str_contains($countdown, "status === 'gone'"), 'no answer: unconfirmed; cancelled: the button again');

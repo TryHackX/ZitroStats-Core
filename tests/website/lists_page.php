@@ -42,9 +42,9 @@ $now = 'Climb: current map list';
 [$found, $titles, $note, $html] = $page([]);
 same(['Lists: 1', [$now], t('ml_none')], [$found, $titles, $note], 'before anybody made a list');
 preg_match('~<li class="card ml-card">.*?</li>~s', $html, $card);
-same("Climb: current map list 3 maps · always up to date Server's list ZIP · 3.0 MiB TXT", trim((string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(str_replace('<', ' <', $card[0])), ENT_QUOTES))), 'what the card says');
+same("Climb: current map list 3 maps · always up to date Server's list TXT ZIP · 3.0 MiB", trim((string) preg_replace('/\s+/', ' ', html_entity_decode(strip_tags(str_replace('<', ' <', $card[0])), ENT_QUOTES))), 'what the card says');
 preg_match_all('/href="([^"]*)"/', $card[0], $links);
-same(['p=maplist', 'p=maplist', 'p=maplist&download=zip', 'p=maplist&download=txt'], array_map(static fn(string $u): string => preg_replace('/^.*?\?(?:s=1&)?|&s=1/', '', html_entity_decode($u)), $links[1]), 'and where it leads');
+same(['p=maplist', 'p=maplist', 'p=maplist&download=txt', 'p=maplist&download=zip'], array_map(static fn(string $u): string => preg_replace('/^.*?\?(?:s=1&)?|&s=1/', '', html_entity_decode($u)), $links[1]), 'and where it leads');
 same([[], []], [$page([], 2)[1], $page([], 3)[1]], 'no folder, no catalog: no card');
 
 for ($i = 1; $i <= LISTS_PER_PAGE + 2; $i++) {

@@ -406,7 +406,9 @@ function moderate_requests(): void
 {
     $servers = registered_servers();
     $fs = isset($servers[get_int('fs')]) ? get_int('fs') : 0;
-    $kind = in_array(get_str('kind', 8), request_kinds(), true) ? get_str('kind', 8) : '';
+    // the kinds of a map (coop, nade, normal) are one choice of the filter
+    $views = array_merge(array_values(array_diff(request_kinds(), REQUEST_MARKS)), ['marks']);
+    $kind = request_is_mark(get_str('kind', 8)) ? 'marks' : (in_array(get_str('kind', 8), $views, true) ? get_str('kind', 8) : '');
     $done = get_str('st', 4) === 'done';
     // the difficulty of maps from the players' votes: a view of its own in this tab (lib/tiers.php)
     if (get_str('kind', 8) === 'tier' && tier_view_on()) {
@@ -416,19 +418,20 @@ function moderate_requests(): void
     $where = $done ? "r.state<>'open'" : "r.state='open'";
     $args = [];
     if ($fs) { $where .= ' AND r.server_id=?'; $args[] = $fs; }
-    if ($kind !== '') { $where .= ' AND r.kind=?'; $args[] = $kind; }
+    if ($kind === 'marks') $where .= " AND r.kind IN ('" . implode("','", array_intersect(REQUEST_MARKS, request_kinds())) . "')";
+    elseif ($kind !== '') { $where .= ' AND r.kind=?'; $args[] = $kind; }
     $total = (int) val("SELECT COUNT(*) FROM zs_web_requests r WHERE $where", $args);
     [$off, $pages, $page, $per] = paging($total, get_int('page', 1), MODERATE_PER_PAGE);
     $items = $total ? rows("SELECT r.*, (SELECT COUNT(*) FROM zs_web_request_votes v WHERE v.request_id=r.id) AS votes FROM zs_web_requests r
         WHERE $where ORDER BY " . ($done ? 'r.decided_at DESC' : 'votes DESC, r.created') . ', r.id DESC LIMIT ?, ?', array_merge($args, [$off, $per])) : [];
-    $cannot = array_map(static fn($k) => t('req_kind_' . $k), array_values(array_filter(request_kinds(), static fn($k) => !request_can_decide($k))));
+    $cannot = array_map(static fn($k) => t('req_kind_' . $k), array_values(array_filter($views, static fn($k) => !request_can_decide($k === 'marks' ? 'coop' : $k))));
     echo '<section class="card"><h2>' . h(t('mod_tab_requests')) . '</h2>' . moderate_request_views(false) . '<p class="dim">' . h(t('req_mod_help', REQUEST_COOLDOWN_DAYS, ROTATION_UNDO_SECONDS)) . '</p>';
     if ($cannot) echo '<p class="note small">' . h(t('req_mod_cannot', implode(', ', $cannot))) . '</p>';
     echo '<form class="toolbar community-filters" method="get" action="' . h(base_path() . 'index.php') . '">'
         . '<input type="hidden" name="s" value="' . server_id() . '"><input type="hidden" name="p" value="moderate"><input type="hidden" name="t" value="requests">'
         . '<select name="st" aria-label="' . h(t('mod_state')) . '"><option value="">' . h(t('req_open_ones')) . '</option><option value="done"' . ($done ? ' selected' : '') . '>'
         . h(t('req_decided_ones')) . '</option></select><select name="kind" aria-label="' . h(t('req_kind')) . '"><option value="">' . h(t('mod_any_kind')) . '</option>';
-    foreach (request_kinds() as $k) echo '<option value="' . $k . '"' . ($k === $kind ? ' selected' : '') . '>' . h(t('req_kind_' . $k)) . '</option>';
+    foreach ($views as $k) echo '<option value="' . $k . '"' . ($k === $kind ? ' selected' : '') . '>' . h(t('req_kind_' . $k)) . '</option>';
     echo '</select><select name="fs" aria-label="' . h(t('list_server')) . '"><option value="">' . h(t('list_all_servers')) . '</option>';
     foreach ($servers as $id => $srv) echo '<option value="' . (int) $id . '"' . ($id === $fs ? ' selected' : '') . '>' . h($srv['name']) . '</option>';
     echo '</select><button type="submit">' . site_icon('search') . h(t('list_search_btn')) . '</button></form>';
@@ -438,7 +441,11 @@ function moderate_requests(): void
         return;
     }
     $here = h(community_here());
-    echo '<div class="scroll"><table class="list mod-table req-table"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('req_kind')) . '</th><th>'
+    // the kind these maps have now, beside the one that is asked for
+    $kinds = [];
+    if (!$done) foreach ($items as $r) if (request_is_mark((string) $r['kind'])) $kinds[(int) $r['server_id']][] = (string) $r['name'];
+    foreach ($kinds as $sid => $names) $kinds[$sid] = climb_map_kinds($sid, $names);
+    echo '<div class="scroll"><table class="list mod-table req-table stack-sm"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('req_kind')) . '</th><th>'
         . h(t('list_server')) . '</th><th class="r">' . h(t('req_votes')) . '</th><th class="r">' . h(t('req_created')) . '</th>'
         . ($done ? '<th>' . h(t('mod_state')) . '</th><th>' . h(t('mod_detail')) . '</th>' : '<th>' . h(t('mod_actions')) . '</th>') . '</tr></thead><tbody>';
     foreach ($items as $r) {
@@ -446,7 +453,8 @@ function moderate_requests(): void
         $name = (string) $r['name'];
         $server = (string) ($servers[$sid]['name'] ?? '#' . $sid);
         $k = (string) $r['kind'];
-        echo '<tr><td>' . map_cell($name, 'xs', $sid, null, false) . '</td><td>' . request_kind_badge($k) . '</td><td>' . h($server) . '</td>'
+        $now = !$done && request_is_mark($k) ? '<div class="dim small">' . h(t('req_now', climb_kind_word($kinds[$sid][mb_strtolower($name, 'UTF-8')] ?? 'normal'))) . '</div>' : '';
+        echo '<tr><td class="cell-main">' . map_cell($name, 'xs', $sid, null, false) . '</td><td>' . request_kind_badge($k) . $now . '</td><td>' . h($server) . '</td>'
             . '<td class="r">' . fmt_num((int) $r['votes']) . '</td><td class="r dim">' . h(community_date((int) $r['created'])) . '</td>';
         if ($done) {
             $state = (string) $r['state'];
@@ -458,15 +466,15 @@ function moderate_requests(): void
             continue;
         }
         if (!request_can_decide($k)) {
-            echo '<td><span class="dim small">' . h(t('req_admin_only')) . '</span></td></tr>';
+            echo '<td class="row-actions"><span class="dim small">' . h(t('req_admin_only')) . '</span></td></tr>';
             continue;
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="rid" value="' . (int) $r['id'] . '">';
         // teleports are decided in the editor of the map, with the proposals of the request (lib/tele.php)
         $tele = $k === 'tele' || $k === 'telefix';
-        echo '<td class="mod-actions req-actions">' . ($tele ? '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name, 'tele' => (int) $r['id']]))
+        echo '<td class="mod-actions req-actions row-actions">' . ($tele ? '<a class="btn small" href="' . h(url(['s' => $sid, 'p' => 'map', 'map' => $name, 'tele' => (int) $r['id']]))
             . '">' . site_icon('tele') . h(t('tl_open_editor')) . '</a>' : '<form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('req_approve_title')) . '" data-confirm="'
-            . h(t('req_confirm_' . $k, $name, $server, ROTATION_UNDO_SECONDS)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
+            . h(request_text('confirm', $k, $name, $server, ROTATION_UNDO_SECONDS)) . '">' . $hidden . '<input type="hidden" name="op" value="req_approve">'
             . '<button type="submit" class="small">' . site_icon('check') . h(t('req_approve')) . '</button></form>')
             // the reason is asked in the dialog of the rejection (not a field in the row)
             . '<form method="post" class="req-reject" action="' . h(moderate_url()) . '" data-title="' . h(t('req_reject_title')) . '" data-confirm="' . h(t('req_confirm_reject', $name)) . '"'
@@ -944,7 +952,7 @@ function moderate_tiers(int $fs, bool $done): void
             echo '<p class="dim">' . h(t('tier_rev_empty_done')) . '</p></section>';
             return;
         }
-        echo '<div class="scroll"><table class="list mod-table req-table"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
+        echo '<div class="scroll"><table class="list mod-table req-table stack-sm"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
             . h(t('mod_state')) . '</th><th class="r">' . h(t('tier_rev_votes')) . '</th><th>' . h(t('mod_detail')) . '</th></tr></thead><tbody>';
         foreach ($items as $r) {
             $sid = (int) $r['server_id'];
@@ -952,7 +960,7 @@ function moderate_tiers(int $fs, bool $done): void
             [$type, $who] = array_pad(explode(':', (string) $r['decided_by'], 2), 2, '');
             $by = in_array($type, ['admin', 'mod'], true) ? moderate_by($type, $who) : (string) $r['decided_by'];
             $detail = !$set ? '–' : ($r['job'] === null ? t('tier_rev_applied') : t('req_waits_server'));
-            echo '<tr><td>' . map_cell((string) $r['name'], 'xs', $sid, null, false) . '</td><td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td>'
+            echo '<tr><td class="cell-main">' . map_cell((string) $r['name'], 'xs', $sid, null, false) . '</td><td>' . h((string) ($servers[$sid]['name'] ?? '#' . $sid)) . '</td>'
                 . '<td><span class="badge ' . ($set ? 'ok' : 'info') . '">' . h(t($set ? 'tier_rev_state_set' : 'tier_rev_state_dismissed', tier_name((int) $r['median'])))
                 . '</span><div class="dim small">' . h($by) . ' · ' . h(community_date((int) $r['decided_at'])) . '</div></td>'
                 . '<td class="r">' . fmt_num((int) $r['votes']) . '</td><td class="dim">' . h($detail) . '</td></tr>';
@@ -970,24 +978,24 @@ function moderate_tiers(int $fs, bool $done): void
         return;
     }
     $here = h(community_here());
-    echo '<div class="scroll"><table class="list mod-table req-table"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
+    echo '<div class="scroll"><table class="list mod-table req-table stack-sm"><thead><tr><th>' . h(t('req_map')) . '</th><th>' . h(t('list_server')) . '</th><th>'
         . h(t('tier_rev_in_force')) . '</th><th>' . h(t('tier_rev_players')) . '</th><th class="r">' . h(t('tier_rev_votes')) . '</th><th>' . h(t('mod_actions'))
         . '</th></tr></thead><tbody>';
     foreach ($items as $r) {
         $sid = $r['sid'];
         $server = (string) ($servers[$sid]['name'] ?? '#' . $sid);
         $spread = implode(' · ', array_map(static fn($t) => tier_name($t) . ' ' . $r['counts'][$t], array_keys(array_filter($r['counts']))));
-        echo '<tr><td>' . map_cell($r['name'], 'xs', $sid, null, false) . '</td><td>' . h($server) . '</td>'
+        echo '<tr><td class="cell-main">' . map_cell($r['name'], 'xs', $sid, null, false) . '</td><td>' . h($server) . '</td>'
             . '<td><span class="tier t' . $r['used'] . '">' . h(tier_name($r['used'])) . '</span><div class="dim small">' . h($source($r)) . '</div></td>'
             . '<td><span class="tier t' . $r['median'] . '">' . h(tier_name($r['median'])) . '</span><div class="dim small">' . h($spread) . '</div></td>'
             . '<td class="r">' . fmt_num($r['n']) . '</td>';
         if (!tier_can_decide($r['tier'])) {
-            echo '<td><span class="dim small">' . h(t('req_admin_only')) . '</span></td></tr>';
+            echo '<td class="row-actions"><span class="dim small">' . h(t('req_admin_only')) . '</span></td></tr>';
             continue;
         }
         $hidden = csrf_field() . '<input type="hidden" name="back" value="' . $here . '"><input type="hidden" name="sid" value="' . $sid . '">'
             . '<input type="hidden" name="map" value="' . h($r['name']) . '"><input type="hidden" name="median" value="' . (int) $r['median'] . '">';
-        echo '<td class="mod-actions req-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_set_title'))
+        echo '<td class="mod-actions req-actions row-actions"><form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_set_title'))
             . '" data-confirm="' . h(t('tier_rev_confirm_set', $r['name'], tier_name($r['median']), $server)) . '">' . $hidden . '<input type="hidden" name="op" value="tier_set">'
             . '<button type="submit" class="small">' . site_icon('check') . h(t('tier_rev_set', tier_name($r['median']))) . '</button></form>'
             . '<form method="post" action="' . h(moderate_url()) . '" data-safe data-title="' . h(t('tier_rev_skip_title')) . '" data-confirm="'

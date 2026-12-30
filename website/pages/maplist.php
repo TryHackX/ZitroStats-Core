@@ -84,6 +84,7 @@ function download_rotation(int $sid): void
         header('Cache-Control: private, no-store');
         header('X-Robots-Tag: noindex, nofollow');
         header('Location: '.allmaps_pack_link($sid,'rotation'),true,303);
+        rotation_hit($sid,'download');
         return;
     }
     $f=$archive!==null ? fopen($archive,'rb') : null;
@@ -96,6 +97,8 @@ function download_rotation(int $sid): void
     if ($part===null) { header('Content-Range: bytes */'.$size); http_response_code(416); return; }
     $head=$_SERVER['REQUEST_METHOD']==='HEAD';
     if (!$head && !($slot=rotation_download_slot($sid,ALLMAPS_PACK_SECONDS+300))) return;
+    // a download from its first byte (not a resumed one) counts once a day for a visitor
+    if (!$head && $part[0]===0) rotation_hit($sid,'download');
     zip_download_headers('attachment; filename="soldat-rotation-'.$sid.'.zip"',$etag,$size,$part);
     if ($head) return;
     // hundreds of megabytes: as long as the archives of All maps may take, but a client too slow for that is let go
@@ -155,6 +158,7 @@ function page_maplist(): void
         header('Content-Disposition: attachment; filename="mapslist.txt"');
         header('Cache-Control: private, no-store');
         if ($head) return;
+        rotation_hit($sid,'download');
         echo rotation_list_text($catalog);
         return;
     }
@@ -170,6 +174,7 @@ function page_maplist(): void
     rotation_upload_form(array_keys($servers));
     $uploadForm=ob_get_clean();
     if ($uploadForm!=='' || $receipt!=='') header('Cache-Control: private, no-store');
+    foreach (array_keys($servers) as $id) if (rotation_index((int)$id)['count']) rotation_hit((int)$id,'view');
     page_head($title,'maplist');
     echo page_title('<h1>'.site_icon('maplist').h($title).'</h1>');
     if ($receipt!=='') rotation_receipt_card($receiptDir,$receiptSid,$receipt);
@@ -195,6 +200,8 @@ function page_maplist(): void
     // the search of the other lists (lib/list_search.php), not a narrower one of its own
     echo '<div class="toolbar">'.list_search('maplist',$q,t('find_map'),['order'=>$params['order'],'tele'=>$tele,'free'=>$free])
         .($chips!=='' ? '<div class="filters">'.$chips.'</div>' : '').'</div>';
+    $hits=rotation_hits(array_keys($servers));
+    $now=[];
     foreach ($servers as $id=>$server) {
         $catalog=rotation_catalog((int)$id);
         // the server's rotation: its size and the downloads of all of it, and the admin's way to its management
@@ -205,8 +212,11 @@ function page_maplist(): void
             .'<a class="btn small" rel="nofollow" href="'.h(url(['p'=>'maplist','s'=>$id,'download'=>'txt'])).'">'.site_icon('file').' '.h(rot_label('Map list (TXT)','Lista map (TXT)')).'</a>';
         if (is_admin()) echo '<a class="btn small" href="'.h(url(['s'=>$id,'p'=>'admin','a'=>'maplist'])).'">'.site_icon('settings').' '.h(rot_label('Manage rotation','Zarządzaj rotacją')).'</a>';
         echo '</div>';
+        if (($stats=list_stats($hits[(int)$id]))!=='') echo '<span class="ml-card-stats small rotation-bar-stats">'.$stats.'</span>';
         if ($catalog['issues']) echo '<small class="dim rotation-bar-note">'.site_icon('flag').' '.h(rot_label('Package warnings','Uwagi do paczki')).' · '.(int)$catalog['issues'].' (missing-assets.txt)</small>';
-        echo '</section>';
+        // the map being played and the next one stand out in the list
+        $now[(int)$id]=array_map(static fn(string $m): string => mb_strtolower($m,'UTF-8'),server_live_maps((int)$id));
+        echo rotation_order_words((int)$id,$now[(int)$id],!$multi && $q==='' && !$order && $tele==='' && $free==='').'</section>';
     }
     $records = array_values(ordered_records(rotation_rows($servers,$q,isset($order['rating'])),$order,$columns));
     if ($free!=='') $records = array_values(array_filter($records,static fn($v)=>isset($taken[$v['id']]) && !isset($taken[$v['id']][mb_strtolower($v['name'],'UTF-8')])));
@@ -225,10 +235,14 @@ function page_maplist(): void
     echo '<section class="card flush"><div class="scroll"><table class="list stack-sm"><thead><tr>'.$head('pos','#','cell-rank').($multi?'<th>'.h(t('nav_server')).'</th>':'')
         .$head('name',t('map')).($rated?$head('rating',t('stars_map')):'').$head('pms','PMS').$head('size',rot_label('Dimensions','Wymiary'))
         .$head('polygons',rot_label('Polygons','Polygony')).$head('assets',rot_label('Assets','Zasoby'))
-        .'<th class="row-actions">'.h(is_admin() ? t('col_actions') : rot_label('Download','Pobierz')).'</th></tr></thead><tbody>';
+        .'<th class="row-actions">'.h(array_filter(array_keys($servers),'map_change_on') ? t('col_actions') : rot_label('Download','Pobierz')).'</th></tr></thead><tbody>';
     $byServer = $registered = [];
     foreach ($visible as $v) $byServer[$v['id']][] = $v['name'];
-    foreach ($byServer as $id=>$names) $registered[$id] = registered_map_names($id,$names);
+    $kinds = [];
+    foreach ($byServer as $id=>$names) {
+        $registered[$id] = registered_map_names($id,$names);
+        $kinds[$id] = climb_map_kinds((int)$id,$names);
+    }
     // the hearts (a guest gets the link to the sign-in) and the ratings of the page: one query a server
     $favs = $scores = $mine = [];
     if (community_heart_mode() === 'toggle') foreach ($byServer as $id=>$names) $favs[$id] = community_fav_marks($id,$names);
@@ -236,19 +250,21 @@ function page_maplist(): void
         $scores[$id] = map_list_scores(array_map(static fn($n)=>['name'=>$n],$names),'name',[(int)$id]);
         $mine[$id] = rating_map_votes((int)$id,$names);
     }
-    foreach ($visible as ['id'=>$id,'pos'=>$rank,'row'=>$r,'rev'=>$rev]) {
+    foreach ($visible as ['id'=>$id,'pos'=>$rank,'row'=>$r]) {
         $name = $registered[$id][mb_strtolower($r['name'])] ?? null;
         $caption = '<strong>'.h($r['name']).'</strong>';
         // every map of the rotation links to its page (one without statistics opens its file's page)
         $caption = '<a href="'.h(url(['s'=>$id,'p'=>'map','map'=>$name ?? $r['name']])).'">'.$caption.'</a>';
+        $playing = array_search(mb_strtolower($r['name'],'UTF-8'),$now[$id] ?? [],true);
+        if ($playing!==false) $caption .= ' <span class="badge '.($playing==='map' ? 'ok' : 'info').'">'.h(t($playing==='map' ? 'rot_now' : 'rot_next')).'</span>';
         $cell = '<span class="mapname">'.map_preview_link($r['name'],$id,rotation_image($r,$id),null,true).$caption
-            .tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
+            .climb_kind_label($kinds[$id][mb_strtolower($r['name'],'UTF-8')] ?? null).tele_badge($teleMaps[$id][mb_strtolower($r['name'],'UTF-8')] ?? null)
             .community_list_heart((int)$id,$r['name'],$favs[$id] ?? []).list_add_button((int)$id,$r['name']).'</span>';
-        echo '<tr><td class="cell-rank">'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td class="cell-main">'.$cell;
+        echo '<tr'.($multi ? '' : ' id="rot-'.$rank.'"').'><td class="cell-rank">'.$rank.'</td>'.($multi?'<td>'.h($servers[$id]['name']).'</td>':'').'<td class="cell-main">'.$cell;
         if (!empty($r['missing']) || isset($r['error'])) echo '<details><summary>'.h(rot_label('Missing or unreadable resources','Brakujące lub nieczytelne zasoby')).'</summary>'.h(implode(', ',$r['missing'] ?? [map_check_error_text((string)$r['error'])])).'</details>';
         echo '</td>'.($rated?'<td class="map-score">'.map_list_stars($scores[$id] ?? [],$r['name'],[(int)$id],$mine[$id] ?? []).'</td>':'').'<td>'.h(rotation_size($r['bytes'])).'</td><td>'.(isset($r['width'])?(int)$r['width'].' × '.(int)$r['height']:'—').'</td><td>'.(int)($r['polygons']??0).'</td>'
             .'<td>'.(int)$r['assets'].' · '.h(rotation_size($r['asset_bytes']??0)).'</td><td class="row-actions"><div class="row-buttons">'
-            .(!empty($r['members'])?rotation_zip_link($id,$r['name'],true):'<span class="dim">—</span>').(is_admin()?rotation_button($id,$r['name'],$rev,true):'').'</div></td></tr>';
+            .(!empty($r['members'])?rotation_zip_link($id,$r['name'],true):'<span class="dim">—</span>').(is_admin()?rotation_button((int)$id,$r['name']):'').map_change_button((int)$id,$r['name'],null,true).'</div></td></tr>';
     }
     echo '</tbody></table></div>'.pager($page,$pages,$params).'</section>';
     if (!$matched) echo '<p class="dim">'.h(t('none_yet')).'</p>';
@@ -267,9 +283,20 @@ function rotation_rows(array $servers,string $query,bool $ratings): array
         if ($ratings) foreach (rows(map_rating_totals_sql([(int)$id])) as $v) {
             $means[(string)$v['rating_target']]=(int)$v['score_sum']/max(1,(int)$v['vote_count']);
         }
+        // the places of the order the game drew; a map that is not in it yet stands after all of them
+        $places=rotation_game_order((int)$id)['places'] ?? [];
+        $list=[];
         foreach ($catalog['rows'] ?? [] as $i=>$row) {
+            $lower=mb_strtolower((string)$row['name'],'UTF-8');
+            $pos=!$places ? $i+1 : (empty($places[$lower]) ? 1000000+$i : array_shift($places[$lower]));
+            $list[$pos]=[$pos>=1000000 ? null : $pos,$row];
+        }
+        if ($places) ksort($list,SORT_NUMERIC);
+        $n=0;
+        foreach ($list as [$pos,$row]) {
+            $n=$pos ?? $n+1;
             if ($query!=='' && mb_stripos($row['name'],$query)===false) continue;
-            $out[]=['id'=>(int)$id,'pos'=>$i+1,'row'=>$row,'rev'=>$catalog['revision'] ?? null,'name'=>(string)$row['name'],
+            $out[]=['id'=>(int)$id,'pos'=>$n,'row'=>$row,'name'=>(string)$row['name'],
                 'bytes'=>(int)($row['bytes'] ?? 0),'area'=>isset($row['width'],$row['height']) ? (int)$row['width']*(int)$row['height'] : null,
                 'polygons'=>isset($row['polygons']) ? (int)$row['polygons'] : null,
                 'assets'=>[(int)($row['assets'] ?? 0),(int)($row['asset_bytes'] ?? 0)],
@@ -277,6 +304,29 @@ function rotation_rows(array $servers,string $query,bool $ratings): array
         }
     }
     return $out;
+}
+
+// The line of the rotation's bar about its order: the game's own random one with the time it was drawn, or the order of the list;
+// $now: the map being played and the next one (lower case); $links: they lead to their places in the list below.
+function rotation_order_words(int $sid,array $now,bool $links): string
+{
+    $order=rotation_game_order($sid);
+    $mode=game_setting_value($sid,'MapVote.ShuffleMapList');
+    if (!$order && $mode===null) return '';
+    $words=$order ? t('rot_order_random',date('Y-m-d H:i',$order['at'])).($order['next']>time() ? ' '.t('rot_order_next',date('Y-m-d H:i',$order['next'])) : ($order['next'] ? ' '.t('rot_order_due') : ''))
+        : t($mode==='off' ? 'rot_order_list' : 'rot_order_unknown');
+    $out='';
+    if ($links && isset($now['map'])) {
+        $places=$order['places'] ?? [];
+        if (!$places) foreach (array_keys(rotation_index($sid)['maps']) as $i=>$name) $places[$name]=[$i+1];
+        foreach ($now as $which=>$name) {
+            if (!isset($places[$name])) continue;
+            $place=(int)$places[$name][0];
+            $out.=' · '.h(t($which==='map' ? 'rot_now' : 'rot_next')).': <a href="'.h(url(['p'=>'maplist','page'=>(int)ceil($place/30)]).'#rot-'.$place).'">'
+                .h(rotation_map_name($sid,$name) ?? $name).' (#'.fmt_num($place).')</a>';
+        }
+    }
+    return '<small class="dim rotation-bar-note rotation-bar-order">'.site_icon('maplist').' '.h($words).$out.'</small>';
 }
 
 function rotation_image(array $row,int $id): string
@@ -332,8 +382,7 @@ function rotation_admin(bool $submissions=false): void
                     if ($v===false) rotation_input_error(t('invalid_server'));
                     $policy[$field]=$v;
                 }
-                write_site_file('map-uploads-'.$sid.'.json',json_encode($policy,JSON_THROW_ON_ERROR));
-                rotation_log($sid,['what'=>'policy','detail'=>$policy]);
+                rotation_policy_save($sid,$policy);
                 flash('ok',rot_label('Upload policy saved.','Zapisano zasady wysyłania.'));
             } elseif ($action==='undo') {
                 // "Restore": the removal has not reached the game host yet and never will

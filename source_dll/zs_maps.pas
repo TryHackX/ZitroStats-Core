@@ -134,6 +134,7 @@ type
     ListCurrent: LongInt;          { Game.MapsList.CurrentMapId }
     RoundSerial: LongInt;          { the map (FMapSerial) on which the list was shuffled last }
     ShuffleMs: Int64;              { GetTickCount64 at the last random order, 0 = none since the library started }
+    ShuffleAt: Int64;              { the same moment as UnixNow, for the website }
     ListKnown: Boolean;
     ListReason: LongInt;
     ListTick: LongInt;

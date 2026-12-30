@@ -93,6 +93,34 @@ begin
     FClimbDirty.Add(LowerCase(DB.Maps[M].MapName));
 end;
 
+{ the map of a decision of the website: one of the statistics, or one nobody played yet that stands on the maps list or
+  in the maps folder (it gets its place in the statistics here); -1 = the server does not know it }
+function TZSEngine.ClimbDecisionMap(const Name: AnsiString): LongInt;
+var
+  k: LongInt;
+  Known: AnsiString;
+begin
+  Result := DB.FindMap(Name, False);
+  if Result >= 0 then
+    Exit;
+  Known := '';
+  k := FindInList(MV.List, MV.ListOrder, Name);
+  if k >= 0 then
+    Known := MV.List[k]
+  else if MV.FilesKnown then
+  begin
+    k := FindCatalog(MV.Files.Maps, Name);
+    if k >= 0 then
+      Known := MV.Files.Maps[k].Name;
+  end;
+  if Known = '' then
+    Exit;
+  Result := DB.FindMap(Known, True);
+  { its first game is still to come (BeginMatch) }
+  if Result >= 0 then
+    DB.Maps[Result].FirstPlayedTime := 0;
+end;
+
 { a decision of the website about a map, or of /climb_tier, /climb_type, /climb_ranked and /climb_mintime:
   the difficulty 0-6, the kind normal|nade|coop|broken, 1|0 the map gives points, the seconds under
   which a run waits for a check }
@@ -104,10 +132,10 @@ var
   FS: TFormatSettings;
 begin
   Result := False;
-  M := DB.FindMap(Trim(MapName), False);
+  M := ClimbDecisionMap(Trim(MapName));
   if M < 0 then
   begin
-    Msg := 'no map "' + Copy(MapName, 1, 64) + '" in the statistics';
+    Msg := 'no map "' + Copy(MapName, 1, 64) + '" in the statistics, on the maps list or in the maps folder';
     Exit;
   end;
   Low := LowerCase(Trim(Value));
@@ -214,7 +242,7 @@ begin
     for k := 0 to High(MV.List) do
       if MV.List[k] <> '' then
       begin
-        M := DB.FindMap(MV.List[k], True);
+        M := ClimbDecisionMap(MV.List[k]);
         if (M >= 0) and (DB.Maps[M].ClimbType <> CLIMB_TYPE_BROKEN) then
           Mark(M, 1);
       end;

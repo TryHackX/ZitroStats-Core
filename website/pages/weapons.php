@@ -3,6 +3,8 @@
 declare(strict_types=1);
 
 // ?p=weapons: the weapons of the server (as !topweapons), the best players with each, the duels of the weapons
+require_once __DIR__ . '/../lib/duels.php';
+
 function page_weapons(): void
 {
     $sid = server_id();
@@ -130,37 +132,7 @@ function page_weapons(): void
 
     // the duels: the weapon of the killer (rows) against the weapon of the victim (columns)
     $matchups = json_decode($snapshot['matchups'] ?? 'null', true);
-    $duels = is_array($matchups) ? array_filter($matchups, 'is_array') : [];
-    if ($duels) {
-        $sum = [];
-        $cell = [];
-        $max = 0;
-        foreach ($duels as $d) {
-            $a = (string) ($d[0] ?? '');
-            $b = (string) ($d[1] ?? '');
-            $v = (int) ($d[2] ?? 0);
-            $cell[$a][$b] = $v;
-            $sum[$a] = ($sum[$a] ?? 0) + $v;
-            $sum[$b] = ($sum[$b] ?? 0) + $v;
-            $max = max($max, $v);
-        }
-        arsort($sum);
-        $top = array_slice(array_keys($sum), 0, 12);
-        echo '<section class="card flush"><h2 class="pad">' . site_icon('teams') . h(t('w_duels')) . '</h2><div class="scroll"><table class="heatgrid duels"><thead><tr><th></th>';
-        foreach ($top as $b) {
-            echo '<th class="vert"><span>' . h(WEAPON_NAMES[$b] ?? $b) . '</span></th>';
-        }
-        echo '</tr></thead><tbody>';
-        foreach ($top as $a) {
-            echo '<tr><th class="nowrap">' . h(WEAPON_NAMES[$a] ?? $a) . '</th>';
-            foreach ($top as $b) {
-                $v = (int) ($cell[$a][$b] ?? 0);
-                echo '<td class="' . heat_class($v, $max) . '" title="' . h((WEAPON_NAMES[$a] ?? $a) . ' > ' . (WEAPON_NAMES[$b] ?? $b) . ': ' . $v) . '">'
-                    . ($v > 0 ? fmt_num($v) : '') . '</td>';
-            }
-            echo '</tr>';
-        }
-        echo '</tbody></table></div></section>';
-    }
+    $grid = duel_grid(is_array($matchups) ? $matchups : []);
+    if ($grid !== '') echo '<section class="card flush" id="duels"><h2 class="pad">' . site_icon('teams') . h(t('duels_title')) . '</h2>' . $grid . '</section>';
     page_foot();
 }

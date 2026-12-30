@@ -285,8 +285,6 @@ return [
         'Oznaczyć %1$s na %2$s jako mapę dającą punkty climb? Serwer przeliczy punkty mapy.'],
     'pts_off_question' => ['Take the mark from %1$s on %2$s? With RankedMaps = marked the map stops giving points; its times and places stay.',
         'Zdjąć oznaczenie z %1$s na %2$s? Przy RankedMaps = marked mapa przestanie dawać punkty; czasy i miejsca zostaną.'],
-    'pts_mode_all_note' => ['Now every map but a broken one gives points (RankedMaps = all): the mark matters once the server switches to marked.',
-        'Teraz punkty daje każda mapa poza zepsutymi (RankedMaps = all): oznaczenie zacznie działać po przełączeniu serwera na marked.'],
     'pts_on_btn' => ['Give points', 'Daj punkty'],
     'pts_off_btn' => ['Take points away', 'Zabierz punkty'],
     'pts_admin_title' => ['Maps that give points', 'Mapy dające punkty'],

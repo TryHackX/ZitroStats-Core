@@ -2,7 +2,7 @@
 // Loads the configuration, starts the session, sends the security headers and pulls in the rest.
 declare(strict_types=1);
 
-define('ZS_WEB_VERSION', '7.28.0');
+define('ZS_WEB_VERSION', '7.29.0');
 define('ZS_ROOT', dirname(__DIR__));
 
 // config.php next to index.php, or anywhere outside the web root through the environment
@@ -85,6 +85,7 @@ require __DIR__ . '/social.php';
 require __DIR__ . '/tiers.php';
 require_once __DIR__ . '/map_ratings.php';
 require __DIR__ . '/stats.php';
+require_once __DIR__ . '/player_names.php';
 require __DIR__ . '/climb_history.php';
 require __DIR__ . '/run_parts.php';
 require __DIR__ . '/map_parts.php';
@@ -116,6 +117,8 @@ require __DIR__ . '/notify_events.php';
 require __DIR__ . '/fightlog.php';
 // the teleports and launch pads of the climb maps (tools/tele.sql)
 require __DIR__ . '/tele.php';
+// the window of what can be changed about a map
+require __DIR__ . '/map_change.php';
 require __DIR__ . '/menu.php';
 
 // no inline script anywhere: the pages pass their data in data- attributes

@@ -120,6 +120,8 @@ class Worker:
         # the inbox as due() read it: name -> ((time, size, inode), not_before, action); a restart reads it again
         self.inbox_seen={}
         self.folder_stamps=None
+        # the random order as it was read last ('?': not yet)
+        self.order_stamp='?'
         # why the answer to a job could not be written in the last pass over them (OSError)
         self.unsaved=None
         self.served=0
@@ -341,6 +343,20 @@ class Worker:
         inventory=sorted((p[5:-4] for p in self.files if p.startswith('maps/')),key=str.casefold)
         save(self.state/'catalog.json',dict(revision=revision,archive_id=signature,rows=rows,installed=inventory,
              zip_bytes=archive.stat().st_size if self.archive else 0,issues=len(warnings),updated=int(time.time())))
+
+    def order(self):
+        """The random order the game goes by ([MapVote] ShuffleMapList writes mapslist_random.txt) for the website, in
+        order.json. The game says on its own whether it goes by it now (maplist_random_at of its record)."""
+        path=self.root/'mapslist_random.txt'
+        try: info=path.stat()
+        except FileNotFoundError: stamp=None
+        else: stamp=(info.st_mtime_ns,info.st_size)
+        if stamp==self.order_stamp: return
+        if stamp is None: (self.state/'order.json').unlink(missing_ok=True)
+        else:
+            names,revision,_=decode_rotation(path.read_bytes())
+            save(self.state/'order.json',dict(revision=revision,names=names,at=int(info.st_mtime)))
+        self.order_stamp=stamp
 
     def sync(self):
         path=self.state/'reload.json'
@@ -1036,6 +1052,7 @@ def main():
                 except OSError as exc:
                     print('worker.json not written yet: %s'%exc,file=sys.stderr,flush=True)
             step('The list of maps',worker.sync)
+            step('The random order of the maps',worker.order)
             refresh=False
             if time.monotonic()>=deadline:
                 # while this server links its map files the catalog is not refreshed (each linked file changes its time):

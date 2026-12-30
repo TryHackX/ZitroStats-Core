@@ -182,13 +182,13 @@ $line = static fn(array $groups): string => implode(' | ', array_map(static fn(a
     : $g[0] . ' [' . implode(', ', array_column($g[2], 0)) . ']', $groups));
 $maps = ['pl' => 'Mapy [Statystyki map, Maplista, Archiwum map, Listy map]', 'en' => 'Maps [Map statistics, Map rotation, Map archive, Lists of maps]'];
 $tree = [
-    '1' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Climberzy, Gracze, Sezony] | Serwer [Teraz, Zacznij tutaj, Ostatnio odwiedzający, Odtwarzacz dem]",
-        'en' => "Home | $maps[en] | Runs | Rankings [Climbers, Players, Seasons] | Server [Now, Start here, Last visitors, Demo player]"],
-    '2' => ['pl' => "Start | $maps[pl] | Rankingi [Gracze, Bronie, Sezony] | Serwer [Teraz, Ostatnie walki, Ostatnio odwiedzający, Odtwarzacz dem]",
-        'en' => "Home | $maps[en] | Rankings [Players, Weapons, Seasons] | Server [Now, Last fights, Last visitors, Demo player]"],
-    '3' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Climberzy, Gracze, Bronie, Sezony] | Serwer [Teraz, Ostatnio odwiedzający, Odtwarzacz dem]",
-        'en' => "Home | $maps[en] | Runs | Rankings [Climbers, Players, Weapons, Seasons] | Server [Now, Last visitors, Demo player]"],
-    'all' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Gracze, Bronie, Sezony] | Ostatnio odwiedzający", 'en' => "Home | $maps[en] | Runs | Rankings [Players, Weapons, Seasons] | Last visitors"],
+    '1' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Climberzy, Gracze, Mapy, Sezony] | Serwer [Teraz, Zacznij tutaj, Ostatnio odwiedzający, Odtwarzacz dem]",
+        'en' => "Home | $maps[en] | Runs | Rankings [Climbers, Players, Maps, Seasons] | Server [Now, Start here, Last visitors, Demo player]"],
+    '2' => ['pl' => "Start | $maps[pl] | Rankingi [Gracze, Mapy, Bronie, Sezony] | Serwer [Teraz, Ostatnie walki, Ostatnio odwiedzający, Odtwarzacz dem]",
+        'en' => "Home | $maps[en] | Rankings [Players, Maps, Weapons, Seasons] | Server [Now, Last fights, Last visitors, Demo player]"],
+    '3' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Climberzy, Gracze, Mapy, Bronie, Sezony] | Serwer [Teraz, Ostatnio odwiedzający, Odtwarzacz dem]",
+        'en' => "Home | $maps[en] | Runs | Rankings [Climbers, Players, Maps, Weapons, Seasons] | Server [Now, Last visitors, Demo player]"],
+    'all' => ['pl' => "Start | $maps[pl] | Runy | Rankingi [Gracze, Mapy, Bronie, Sezony] | Ostatnio odwiedzający", 'en' => "Home | $maps[en] | Runs | Rankings [Players, Maps, Weapons, Seasons] | Last visitors"],
 ];
 $full = ['1' => 'Start Mapy Maplista Archiwum map Listy Climberzy Runy | Gracze Sezony | Serwer Dema', '2' => 'Start Mapy Maplista Archiwum map Listy | Gracze Bronie Sezony | Serwer Dema',
     '3' => 'Start Mapy Maplista Archiwum map Listy Climberzy Runy | Gracze Bronie Sezony | Serwer Dema', 'all' => 'Start Mapy Maplista Archiwum map Listy Runy | Gracze Bronie Sezony | Serwer'];

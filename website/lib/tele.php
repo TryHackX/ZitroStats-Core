@@ -895,20 +895,29 @@ function tele_admin_card(int $sid): string
 // gets its words and addresses here, and the key of the copy it keeps in the browser (the work survives a reload).
 function tele_map_button(int $sid, string $map): string
 {
-    if (all_servers_view() || !tele_server_on($sid)) return '';
+    $label = tele_button_label($sid, $map);
+    if ($label === '') return '';
     $admin = is_admin();
-    $member = !$admin && community_ready() && community_viewer() !== null && tele_requests_ready() && tele_limits()['on'];
-    if (!$admin && !$member) return '';
-    $map = tele_map_name($sid, $map);
-    if ($map === null) return '';
-    $published = tele_published($sid, $map);
-    $label = $admin ? t('tl_edit') : t($published === null ? 'tl_propose' : 'tl_propose_fix');
+    $map = (string) tele_map_name($sid, $map);
     return '<button type="button" class="btn small tele-open" data-tele-edit data-tele-js="' . h(asset('tele-editor.js')) . '" data-tele-api="'
         . h(url(['s' => $sid, 'p' => 'tele', 'map' => $map])) . '" data-tele-map="' . h($map) . '" data-tele-key="' . h('zs-tele:' . $sid . ':' . mb_strtolower($map, 'UTF-8'))
         . '" data-tele-max="' . TELE_MAX_BYTES . '" data-csrf="' . h(csrf_token()) . '" data-tele-role="'
         . ($admin ? 'admin' : 'member') . '"' . ($admin && get_int('tele') > 0 ? ' data-tele-request="' . get_int('tele') . '"' : '')
+        // opened from the window of the map (lib/map_change.php)
+        . (get_str('tele', 4) === 'edit' ? ' data-tele-start' : '')
         . ' data-tele-labels="' . h(json_encode(tele_editor_labels($sid), JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR)) . '">'
         . site_icon('tele') . h($label) . '</button>';
+}
+
+// what that button says to this viewer; '' for whoever has no editor of the map
+function tele_button_label(int $sid, string $map): string
+{
+    if (all_servers_view() || !tele_server_on($sid)) return '';
+    $admin = is_admin();
+    if (!$admin && !(community_ready() && community_viewer() !== null && tele_requests_ready() && tele_limits()['on'])) return '';
+    $map = tele_map_name($sid, $map);
+    if ($map === null) return '';
+    return t($admin ? 'tl_edit' : (tele_published($sid, $map) === null ? 'tl_propose' : 'tl_propose_fix'));
 }
 
 // the words of the editor (lang_teleports.php)

@@ -228,6 +228,7 @@ button.link { background: none; border: 0; padding: 0; color: var(--link); curso
 .start-list { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem .8rem; margin-bottom: 0; }
 .card > .server-join:only-child { margin: 0; }
 .grid2 > .card { margin-bottom: 0; }
+.grid2.even { align-items: stretch; }
 .card-stack { display: grid; gap: 18px; min-width: 0; }
 .card-stack > .card { margin-bottom: 0; }
 .card > p:first-child { margin-top: 0; }
@@ -300,6 +301,8 @@ table.list td > :is(.tier, .badge, .mode) { position: relative; top: -.12em; }
 .note.bad { border-color: rgba(193, 18, 31, .45); }
 .note.warn { border-color: rgba(199, 125, 0, .5); }
 .note.info { border-color: rgba(29, 111, 165, .45); }
+.sl-nochat { display: flex; gap: .6rem; align-self: start; margin: 0; }
+.sl-nochat > .fa-solid { flex: none; margin-top: .15em; color: var(--dim); }
 /* what came of a form; app.js moves it into the card it is about */
 .flash-note { scroll-margin-top: 5rem; }
 .card.flush > .flash-note { margin: 14px 16px 0; }
@@ -816,9 +819,12 @@ table.sortable .sort-column:focus-visible { outline: 2px solid currentColor; out
   .profile-stat-card:target .profile-metrics, .profile-stat-board:target .profile-metrics { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 @container (max-width: 15rem) { .profile-metrics { grid-template-columns: minmax(0, 1fr); } }
-#combat .profile-tables { grid-template-columns: repeat(auto-fit, minmax(min(100%, 25rem), 1fr)); }
-.profile-tables > .card { min-width: 0; }
-.profile-streaks { grid-column: 1 / -1; }
+/* the cards of a row are equally high and the last row fills the width; a table of many columns takes more room */
+#combat .profile-tables { display: flex; flex-wrap: wrap; align-items: stretch; }
+.profile-tables > .card { flex: 1 1 min(100%, 15rem); min-width: 0; }
+.profile-tables > .card:has(th) { flex-basis: min(100%, 21rem); }
+.profile-tables > .card:has(th:nth-child(7)) { flex-basis: min(100%, 34rem); }
+.profile-tables > .profile-streaks { flex-basis: 100%; }
 .profile-streaks .streak-bars { grid-template-columns: repeat(auto-fill, minmax(min(100%, 12rem), 1fr)); gap: .25rem 1.3rem; }
 .profile-streaks .bar-row { grid-template-columns: 2em minmax(0, 1fr) 3em; }
 .profile-streaks details { margin-top: .7rem; }
@@ -869,13 +875,53 @@ table.heatgrid.week thead th { font-weight: 400; padding: 0; }
 table.heatgrid.duels td { min-width: 34px; height: 24px; }
 table.heatgrid th.vert { height: 110px; vertical-align: bottom; }
 table.heatgrid th.vert span { writing-mode: vertical-rl; transform: rotate(180deg); display: inline-block; }
+.player-servers { margin: 0 0 14px; align-items: center; }
+.runner .runner-also { margin: 4px 0 0; overflow-wrap: anywhere; }
+.rotation-bar .rotation-bar-order { flex-basis: 100%; }
+tr:target { background: color-mix(in srgb, var(--accent-fill) 14%, transparent); }
+/* the rankings of the maps: cards of different length one under another, without holes between them */
+/* the cards of a row are equally high and the last row fills the width: its longer lists flow into columns */
+.map-ranks { display: flex; flex-wrap: wrap; gap: 16px; margin-bottom: 16px; }
+.map-rank { flex: 1 1 min(100%, 22rem); min-width: 0; margin: 0; }
+.map-rank ol { columns: 20rem; column-gap: 28px; }
+.map-rank li { break-inside: avoid; }
+/* a map without a picture keeps the place of one */
+.map-rank-map .mapname:not(:has(img))::before { content: ""; flex: none; width: 44px; height: 33px; border-radius: 4px; background: var(--line); }
+.map-rank h2 { margin-bottom: 2px; }
+.map-rank > p { margin: 0 0 8px; }
+.map-rank ol { list-style: none; margin: 0; padding: 0; }
+.map-rank li { display: flex; align-items: center; gap: 10px; padding: 5px 0; border-top: 1px solid var(--line); }
+.map-rank .place { flex: 0 0 1.6rem; text-align: center; font-weight: 700; color: var(--dim); }
+.map-rank .place.p1 { color: var(--gold-text); }
+.map-rank .place.p2 { color: var(--silver-text); }
+.map-rank .place.p3 { color: var(--bronze-text); }
+.map-rank-map { flex: 1 1 auto; min-width: 0; overflow-wrap: anywhere; }
+.map-rank-value { flex: 0 0 auto; font-weight: 600; white-space: nowrap; }
+.map-rank .more { margin: 8px 0 0; }
+.map-ranks-head { margin: 18px 0 8px; }
+.map-places { margin: 0 0 16px; align-items: center; }
+/* the weapons of the rows stay in sight while a phone moves the table sideways */
+table.heatgrid.duels tr > :first-child { position: sticky; left: 0; z-index: 1; background: var(--card); }
+table.heatgrid.duels .sum { font-weight: 600; background: none; color: var(--ink); }
+table.heatgrid.duels.own td { white-space: nowrap; font-variant-numeric: tabular-nums; padding: 0 6px; }
+table.heatgrid.duels i { font-style: normal; color: var(--dim); margin: 0 1px; }
+.duel-help { margin: 0 0 8px; }
+/* a duel of a player: green where he wins more of them, red where he loses more */
+.de { background: rgba(127, 127, 127, .16); }
+.dw1 { background: color-mix(in srgb, var(--ok) 16%, transparent); }
+.dw2 { background: color-mix(in srgb, var(--ok) 28%, transparent); }
+.dw3 { background: color-mix(in srgb, var(--ok) 42%, transparent); }
+.dl1 { background: color-mix(in srgb, var(--bad) 14%, transparent); }
+.dl2 { background: color-mix(in srgb, var(--bad) 24%, transparent); }
+.dl3 { background: color-mix(in srgb, var(--bad) 36%, transparent); }
+.duel-share { display: inline-block; min-width: 3.2em; border-radius: 4px; padding: 0 6px; }
 /* on a wide screen the duels fill their card and the names of the columns stand level */
 @media (min-width: 80rem) {
   table.heatgrid.duels { width: 100%; table-layout: fixed; font-size: 12px; }
   table.heatgrid.duels tr > :first-child { width: 8.5rem; }
   table.heatgrid.duels td { height: 30px; }
-  table.heatgrid.duels th.vert { height: auto; padding-block-end: 4px; }
-  table.heatgrid.duels th.vert span { writing-mode: horizontal-tb; transform: none; }
+  table.heatgrid.duels:not(.many) th.vert { height: auto; padding-block-end: 4px; }
+  table.heatgrid.duels:not(.many) th.vert span { writing-mode: horizontal-tb; transform: none; }
 }
 .h0 { background: rgba(127, 127, 127, .10); }
 .h1 { background: color-mix(in srgb, var(--accent-fill) 14%, transparent); }
@@ -1557,8 +1603,7 @@ img.thumb.thumb-failed { opacity:.3; }
 .allmap-actions > .zip-btn { flex:none; }
 .allmap-actions > .zip-btn:only-child { flex:1 1 auto; }
 .allmap-actions .btn { min-height:2rem; white-space:nowrap; }
-.allmap-actions form .btn, .allmap-actions > .zip-btn:only-child { width:100%; }
-.allmap-actions .request-badge, .allmap-actions .rotation-queued, .allmap-actions .rotation-done, .allmap-actions .rotation-pending-badge { align-self:center; flex:none; }
+.allmap-actions > .zip-btn:only-child { width:100%; }
 /* a phone: a row a map, its picture at the left */
 @container (max-width:32.99rem) {
   .allmap { flex-direction:row; }
@@ -1712,7 +1757,7 @@ td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:cen
 .preview-document .map-tech { flex:none; max-height:45vh; max-height:45dvh; overflow:auto; margin:0; border-radius:0; border-width:1px 0 0; box-shadow:none; }
 .preview-document .map-tech > summary { position:sticky; top:0; z-index:1; background:var(--card); padding:.55rem 1rem; }
 
-/* the tools of the preview's dialog (p=maptools): heart, stars, download, rotation, coop, the map's page */
+/* the tools of the preview's dialog (p=maptools): heart, stars, download, the window of its changes, the map's page */
 .map-preview-dialog header { flex-wrap:wrap; }
 .map-preview-dialog h2 { flex:0 1 auto; min-width:0; }
 .map-preview-tools { display:flex; flex:1 1 auto; justify-content:flex-end; min-width:0; }
@@ -1728,13 +1773,76 @@ td.mapname-cell > .cell-acts { float:right; display:inline-flex; align-items:cen
   .map-tools { justify-content:flex-start; }
 }
 
+/* the window of what can be changed about a map (lib/map_change.php), over the page or a page of its own: the map with its state, one
+   card a choice (what it is, what it means, who asks for it), then what follows and the button */
+.mc-count { min-width:1.15rem; padding:0 .3rem; border-radius:99px; background:var(--accent-fill); color:var(--accent-ink); font-size:.72rem; line-height:1.15rem; text-align:center; }
+.mc-count[hidden] { display:none; }
+.map-change.short > span { display:none; }
+.mc-dialog { box-sizing:border-box; width:min(94vw,33rem); max-width:100%; max-height:92vh; max-height:92dvh; padding:0; margin:auto; overflow:hidden; background:var(--card); color:var(--ink);
+  border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow); }
+.mc-dialog[open] { display:flex; flex-direction:column; }
+.mc-dialog::backdrop { background:rgba(8,12,20,.78); }
+.mc-dialog > header { flex:none; display:flex; align-items:center; gap:1rem; padding:.7rem .7rem .7rem 1.25rem; border-bottom:1px solid var(--line); }
+.mc-dialog h2 { flex:1; margin:0; font-size:1.15rem; }
+.mc-close { width:2.25rem; height:2.25rem; padding:0; border-color:transparent; background:none; font-size:1.05rem; }
+.mc-close:hover { background:color-mix(in srgb, var(--ink) 8%, transparent); }
+.mc-body { min-height:0; padding:1.1rem 1.25rem 1.15rem; overflow:auto; }
+.mc-body > .dim:only-child { margin:2.5rem 0; text-align:center; }
+.mc-page { max-width:36rem; }
+.mc-map { display:flex; align-items:center; gap:.9rem; margin-bottom:1.15rem; }
+.mc-map .thumb { flex:none; width:7.25rem; height:auto; border-radius:.5rem; }
+.mc-map > div { display:grid; gap:.15rem; min-width:0; }
+.mc-map strong { font-size:1.1rem; line-height:1.3; overflow-wrap:anywhere; }
+.mc-state { display:flex; flex-wrap:wrap; gap:.35rem; margin-top:.2rem; }
+.mc-say { display:flex; align-items:baseline; gap:.6rem; margin:0 0 1.15rem; line-height:1.45; }
+.mc-say.ok { background:color-mix(in srgb, var(--ok) 9%, var(--card)); }
+.mc-say.ok .fa-solid { color:var(--ok); }
+.mc-say.bad { background:color-mix(in srgb, var(--bad) 8%, var(--card)); }
+.mc-say.bad .fa-solid { color:var(--bad); }
+.mc-form fieldset { display:grid; gap:.5rem; min-width:0; margin:0 0 1.1rem; padding:0; border:0; }
+.mc-form legend { margin-bottom:.45rem; padding:0; font-size:.85rem; font-weight:600; color:var(--dim); }
+.mc-form.busy { opacity:.6; pointer-events:none; }
+.mc-card { display:flex; align-items:center; gap:.8rem; min-width:0; padding:.6rem .85rem .6rem .65rem; border:1px solid var(--line); border-radius:var(--radius); background:var(--bg);
+  transition:border-color .15s, background-color .15s; }
+label.mc-card { cursor:pointer; }
+label.mc-card:hover { border-color:color-mix(in srgb, var(--accent) 45%, var(--line)); }
+.mc-card:has(input:checked) { border-color:var(--accent); background:color-mix(in srgb, var(--accent) 9%, var(--bg)); }
+.mc-card:has(input:focus-visible) { outline:2px solid var(--accent); outline-offset:2px; }
+.mc-card input { flex:none; width:1.1rem; height:1.1rem; margin:0; accent-color:var(--accent); }
+.mc-card input:focus-visible { outline:none; }
+.mc-card.shut { border-style:dashed; background:none; }
+.mc-card.shut .mc-icon { filter:grayscale(1); opacity:.7; }
+.mc-card > button, .mc-card > .badge { flex:none; }
+.mc-icon { flex:none; display:grid; place-items:center; width:2.4rem; height:2.4rem; border-radius:.55rem; color:var(--info); background:color-mix(in srgb, currentColor 14%, transparent); }
+.mc-icon.rotation { color:var(--ok); }
+.mc-icon.unrotate, .mc-icon.broken { color:var(--bad); }
+.mc-icon.nade { color:var(--warn); }
+.mc-icon.normal { color:var(--dim); }
+.mc-words { flex:1; display:grid; gap:.1rem; min-width:0; }
+.mc-words strong { font-size:.95rem; }
+.mc-words small { color:var(--dim); font-size:.82rem; line-height:1.4; }
+.mc-words .mc-asked, .mc-words .mc-why { color:var(--ink); }
+.mc-foot { display:flex; align-items:center; justify-content:space-between; gap:.75rem 1.25rem; }
+.mc-foot p { margin:0; }
+.mc-foot button:disabled { opacity:.45; cursor:default; }
+.mc-foot button { flex:none; min-width:8.5rem; min-height:2.5rem; }
+.mc-more { display:flex; flex-wrap:wrap; gap:.4rem 1.4rem; margin:1.1rem 0 0; padding-top:.85rem; border-top:1px solid var(--line); }
+.mc-more a { display:inline-flex; align-items:center; gap:.4rem; }
+@media (max-width:30rem) {
+  .mc-dialog > header { padding-inline:.9rem .4rem; }
+  .mc-body { padding:.95rem .9rem 1rem; }
+  .mc-map .thumb { width:5.75rem; }
+  .mc-foot { flex-direction:column; align-items:stretch; }
+}
+
 /* the requests of the players (lib/requests.php) */
 .rotation-action { margin:0; }
 .rotation-action .btn { display:inline-flex; align-items:center; gap:.35rem; }
-.request-badge { display:inline-flex; align-items:center; gap:.3rem; }
 .request-note a { font-weight:600; }
 
 .req-table .dim.small { margin-top:.15rem; }
+/* a request of the players about the kind of a map, under the kind (Admin -> Maps) */
+.kind-asked { margin-top:.35rem; }
 .ask-dialog.safe { border-top:4px solid var(--accent); }
 .ask-dialog.safe .ask-icon { color:var(--accent); }
 
@@ -1861,7 +1969,11 @@ td.map-score .rating-wrap.compact { position:relative; }
   table.stack-sm td.cell-rank { position:absolute; top:.85rem; right:.85rem; color:var(--dim); font-size:.8rem; font-variant-numeric:tabular-nums; }
   table.stack-sm td.cell-rank:not(:empty)::after { content:none; }
   table.stack-sm .row-buttons > * { flex:1 1 0; }
+  table.stack-sm .row-buttons > .map-change.short { flex:none; width:auto; min-width:2.75rem; }
   table.stack-sm .row-buttons .btn, table.stack-sm .row-buttons form .btn { width:100%; min-height:2.3rem; }
+  table.list.stack-sm td.req-actions { display:flex; gap:.5rem; margin-top:.2rem; }
+  table.stack-sm td.req-actions > * { flex:1 1 0; margin:0; }
+  table.stack-sm td.req-actions button { width:100%; min-height:2.5rem; justify-content:center; }
   table.stack-sm .mapname { min-width:0; }
   table.stack-sm td:empty { display:none; }
   table.stack-sm td.cell-rank.pos { width:auto; color:var(--dim); font-size:.95rem; }

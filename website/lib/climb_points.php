@@ -237,10 +237,11 @@ function climb_ranked_answer(array $d): array
     return ['bad', t('map_reset_refused', $when, $why)];
 }
 
-// the admin's switch in the header of a map's page: give points / take them away (or a badge while it waits)
+// the admin's switch in the header of a map's page: give points / take them away (or a badge while it waits). Only on a server
+// where the marked maps alone give points ([Climb] RankedMaps = marked): elsewhere every map gives them and it would do nothing
 function map_ranked_action(int $sid, array $m): string
 {
-    if (!is_admin() || all_servers_view() || !climb_ranked_ready() || !array_key_exists('ranked', $m)) return '';
+    if (!is_admin() || all_servers_view() || !climb_ranked_ready() || !array_key_exists('ranked', $m) || !climb_ranked_marked()) return '';
     $map = (string) $m['map_name'];
     $last = climb_ranked_last($sid, $map);
     if ($last !== null && $last['applied_at'] === null) {
@@ -252,7 +253,7 @@ function map_ranked_action(int $sid, array $m): string
         return '<span class="badge map-reset-badge" title="' . h(t('pts_game_only_hint', $map)) . '">' . site_icon('star') . ' ' . h(t($on ? 'pts_marked' : 'pts_unmarked')) . '</span>';
     }
     $server = registered_servers()[$sid]['name'] ?? server_name();
-    $question = t($on ? 'pts_off_question' : 'pts_on_question', $map, $server) . (climb_ranked_marked() ? '' : ' ' . t('pts_mode_all_note'));
+    $question = t($on ? 'pts_off_question' : 'pts_on_question', $map, $server);
     return '<form method="post" class="rotation-action map-ranked" action="' . h(url(['s' => $sid, 'p' => 'admin', 'a' => 'ranked'])) . '"'
         . ' data-title="' . h(t($on ? 'pts_off_title' : 'pts_on_title', $map)) . '" data-confirm="' . h($question) . '"' . ($on ? '' : ' data-safe') . '>' . csrf_field()
         . '<input type="hidden" name="map" value="' . h($map) . '"><input type="hidden" name="value" value="' . ($on ? '0' : '1') . '">'

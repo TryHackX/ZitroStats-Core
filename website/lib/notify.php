@@ -109,9 +109,14 @@ function notify_view(array $n): array
         case 'req_ok_rotation': return ['check', t('nt_rot_ok', $map, $server), $req];
         case 'req_no_rotation': return ['reject', t('nt_rot_no', $map, $server) . $reason, $req];
         case 'req_failed_rotation': return ['ban', t('nt_rot_failed', $map, $server), $req];
-        case 'req_ok_coop': return ['teams', t('nt_coop_ok', $map, $server), $req];
-        case 'req_no_coop': return ['reject', t('nt_coop_no', $map, $server) . $reason, $req];
-        case 'req_failed_coop': return ['ban', t('nt_coop_failed', $map, $server), $req];
+        // the kind of a map of Climb
+        case 'req_ok_coop': case 'req_ok_nade': case 'req_ok_normal':
+            $k = substr((string) $n['kind'], 7);
+            return [['coop'=>'teams', 'nade'=>'nade'][$k] ?? 'climbers', t('nt_mark_ok', $map, t('climb_kind_' . $k), $server), $req];
+        case 'req_no_coop': case 'req_no_nade': case 'req_no_normal':
+            return ['reject', t('nt_mark_no', $map, t('climb_kind_' . substr((string) $n['kind'], 7)), $server) . $reason, $req];
+        case 'req_failed_coop': case 'req_failed_nade': case 'req_failed_normal':
+            return ['ban', t('nt_mark_failed', $map, t('climb_kind_' . substr((string) $n['kind'], 11)), $server), $req];
         // a map out of the rotation (approved: told once the game host removed it)
         case 'req_ok_unrotate': return ['check', t('nt_unrot_ok', $map, $server), $req];
         case 'req_no_unrotate': return ['reject', t('nt_unrot_no', $map, $server) . $reason, $req];

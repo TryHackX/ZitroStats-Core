@@ -82,7 +82,22 @@ touch($dir . '/rotation.zip');
 clearstatcache();
 same([true, true, false, false], $here(), 'and the ones in the archive of the game host');
 unlink($dir . '/rotation.zip');
-same('', map_rotation_action(3, 'ctf_here'), 'a guest gets no button of the rotation');
+// what waits in the inbox for one map: the newest job of it, a removal with the end of its undo while the game host has not taken it
+$job = static function (string $id, array $job, string $as = 'json', int $age = 0) use ($dir): void {
+    file_put_contents($file = $dir . '/inbox/' . str_repeat($id, 32) . '.' . $as, json_encode($job));
+    touch($file, time() - $age);
+    clearstatcache();
+};
+same(null, rotation_waiting($dir, 'ctf_Here'), 'nothing waits');
+$job('a', ['action' => 'add', 'name' => 'ctf_Other']);
+$job('b', ['action' => 'replace', 'names' => ['ctf_Here']]);
+same(null, rotation_waiting($dir, 'ctf_Here'), 'neither another map nor a whole list');
+$job('c', ['action' => 'add', 'name' => 'ctf_HERE'], 'json', 60);
+$job('d', ['action' => 'remove', 'name' => 'ctf_Here', 'not_before' => 99], 'json', 5);
+same([str_repeat('d', 32), 'remove', 99], array_values((array) rotation_waiting($dir, 'ctf_here')), 'the newest one, with its undo');
+rename($dir . '/inbox/' . str_repeat('d', 32) . '.json', $dir . '/inbox/' . str_repeat('d', 32) . '.work');
+same(0, rotation_waiting($dir, 'ctf_here')['until'], 'taken by the game host: too late');
+array_map('unlink', glob($dir . '/inbox/*'));
 
 $put(['revision' => 'r2', 'rows' => [['name' => 'ctf_New', 'members' => ['n.pms']]]], 50);
 check(rotation_has(4, 'ctf_New') && !rotation_has(4, 'ctf_Here') && rotation_index(4)['revision'] === 'r2', 'another file is read at once');

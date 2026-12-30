@@ -92,7 +92,7 @@ function admin_reports(): void
             // a map reported for leaving the rotation: an admin takes it out from here while it is still in it
             // (a form of its own among the actions, not in the paragraph of the details)
             $act=$r['kind']==='rotation' && $r['status']==='open' && is_admin() && rotation_has(server_id(),(string)$r['map_name'])
-                ? map_rotation_action(server_id(),(string)$r['map_name'],true) : '';
+                ? rotation_button(server_id(),(string)$r['map_name']) : '';
         } else {
             $label='#'.(int)$r['id'].' · Run #'.(int)$r['run_id'];
             $title=$r['player_name']!==null ? '<a href="'.h(url(['p'=>'run','run'=>$r['run_id']])).'">'.h($label.' · '.$r['player_name'].' · '.$r['map_name']).'</a>' : h($label);

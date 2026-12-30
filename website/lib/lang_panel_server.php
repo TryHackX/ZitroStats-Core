@@ -76,7 +76,7 @@ return [
         'Podaj adres w postaci host:port, np. 203.0.113.5:23073: litery, cyfry, kropki i myślniki, port od 1 do 65535.'],
     'server_mode_help' => ['Climb and Mixed open the climb pages (runs, records, maps); every other kind is a server of fights with kills, rounds and weapons. The kind names the server on the website: the game server reports the game type of each map itself.',
         'Climb i Mieszany otwierają strony climb (runy, rekordy, mapy); każdy inny rodzaj to serwer walk z zabiciami, rundami i broniami. Rodzaj opisuje serwer na stronie: tryb gry każdej mapy serwer gry podaje sam.'],
-    'srv_uploads_lead' => ['packages go to %s (shared files)', 'paczki trafiają na %s (wspólne pliki)'],
+    'srv_uploads_lead' => ['one setting with %s (shared files)', 'jedno ustawienie z %s (wspólne pliki)'],
     'data_title' => ['Server data', 'Dane serwera'],
     'data_lead' => ['Resets, seasons and backups of this server. The game server takes each operation at its next exchange of data (usually within a minute), writes a backup first and answers here.',
         'Resety, sezony i kopie tego serwera. Serwer gry przyjmuje każdą operację przy najbliższej wymianie danych (zwykle w ciągu minuty), najpierw robi kopię i odpowiada tutaj.'],

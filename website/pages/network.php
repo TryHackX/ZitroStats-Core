@@ -9,6 +9,7 @@ require_once __DIR__ . '/runs.php';
 require_once __DIR__ . '/players.php';
 require_once __DIR__ . '/player.php';
 require_once __DIR__ . '/allmaps.php';
+require_once __DIR__ . '/../lib/duels.php';
 
 function network_page(string $page): void
 {
@@ -28,6 +29,7 @@ function network_page(string $page): void
     if ($page === 'allmaps') { allmaps_network(); return; }
     if ($page === 'player') { network_player(); return; }
     if ($page === 'weapons') { network_weapons(); return; }
+    if ($page === 'mapranks') { page_mapranks(); return; }
     $titles = ['home'=>'network_all', 'maps'=>'nav_maps', 'search'=>'search'];
     if (!isset($titles[$page])) { page_error(404,t('not_found')); return; }
     page_head(t($titles[$page]),$page,$page === 'home' ? servers_description(array_column(selected_servers(),'name')) : '');
@@ -206,7 +208,7 @@ function network_player(): void
         || (STAT_DEFS[$metric][0] === 'j' && !has_column('zs_players','data'))) $metric='';
     $where = ' FROM zs_players p WHERE '.stats_scope(true)." AND $key=?";
     $field = $metric === '' ? '' : ','.stat_sql($metric).' AS metric';
-    $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,'.$climbTime.' AS climb_sec'.$field
+    $members = rows('SELECT p.server_id,p.profile_id,p.name,p.playtime_sec,p.kills,p.deaths,p.caps,p.last_seen,'.$climbTime.' AS climb_sec'.$field
         .$where.' ORDER BY p.server_id,p.profile_id',[$source['identity_key']]);
     // the parts the members of these profiles hide from this visitor, as on the profile of each
     // server (the member and the admins see them, with the note): the activity (online now, the play time and the time
@@ -254,12 +256,22 @@ function network_player(): void
         }
         echo '</tbody></table></div></section>';
     }
-    echo '<section class="card"><h2>'.site_icon('server') . h(t('network_servers')).'</h2><div class="filters">';
+    // one player, a profile on each server: every server keeps its own statistics and numbers its profiles itself
+    $activity = !isset($hide['activity']);
+    $figures = !isset($hide['stats']) && $combat;
+    echo '<section class="card" id="profiles"><h2>'.site_icon('server') . h(t('player_profiles')).'</h2><p class="dim small">'.h(t('player_profiles_help')).'</p>'
+        .'<div class="scroll"><table class="list"><thead><tr><th>'.h(t('nav_server')).'</th><th>'.h(t('player_profile')).'</th>'
+        .($activity ? '<th class="r">'.h(t('play_time')).'</th>' : '').($figures ? '<th class="r">'.h(t('st_kills')).'</th><th class="r">'.h(t('st_deaths')).'</th>' : '')
+        .($activity ? '<th class="r">'.h(t('last_seen')).'</th>' : '').'</tr></thead><tbody>';
     foreach ($members as $member) {
         $s=(int)$member['server_id'];
-        echo '<a class="chip" href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h(cfg('servers')[$s]).' · '.h($member['name']).'</a>';
+        $fights=selected_servers()[$s]['mode']!=='climb';
+        echo '<tr><td>'.h(cfg('servers')[$s]).'</td><td><a href="'.h(url(['s'=>$s,'p'=>'player','id'=>$member['profile_id']])).'">'.h($member['name']).'</a> <span class="dim">#'.(int)$member['profile_id'].'</span></td>'
+            .($activity ? '<td class="r">'.h(fmt_hours($member['playtime_sec'])).'</td>' : '')
+            .($figures ? '<td class="r">'.($fights ? fmt_num($member['kills']) : '–').'</td><td class="r">'.($fights ? fmt_num($member['deaths']) : '–').'</td>' : '')
+            .($activity ? '<td class="r dim">'.h(fmt_date($member['last_seen'],false)).'</td>' : '').'</tr>';
     }
-    echo '</div></section>';
+    echo '</tbody></table></div></section>';
     if ($climb && climb_ready() && !isset($hide['climb'])) player_podium($climb,['p'=>'player','origin'=>$sid,'id'=>$id]);
     page_foot();
 }
@@ -270,12 +282,13 @@ function network_weapons(): void
     if (!$combat) { page_error(404,t('not_found')); return; }
     page_head(t('nav_weapons'),'weapons');
     echo '<h1>'.h(t('nav_weapons')).'</h1>';
-    $totals = [];
+    $totals = $duels = [];
     $columns=['kills'=>'st_kills','deaths'=>'st_deaths','shots'=>'st_shots','hits'=>'st_hits','headshots'=>'st_headshots','damage'=>'damage','picks'=>'picks'];
     if (has_column('zs_server','data')) {
         $ids=array_map('intval',array_keys($combat));
-        $query=q("SELECT JSON_EXTRACT(data,'$.weapons') FROM zs_server WHERE server_id IN (".implode(',',$ids).') AND JSON_VALID(data)');
+        $query=q("SELECT JSON_EXTRACT(data,'$.weapons'), JSON_EXTRACT(data,'$.matchups') FROM zs_server WHERE server_id IN (".implode(',',$ids).') AND JSON_VALID(data)');
         while (($result=$query->fetch(PDO::FETCH_NUM)) !== false) {
+            array_push($duels,...array_values((array)json_decode($result[1] ?? '[]',true)));
             foreach ((array)json_decode($result[0] ?? '[]',true) as $weapon) {
                 $key=$weapon['key'] ?? '';
                 if ($key==='') continue;
@@ -296,6 +309,8 @@ function network_weapons(): void
         }
         echo '</tbody></table></section>';
     } else echo '<p class="dim">'.h(t('none_yet')).'</p>';
+    $grid = duel_grid($duels);
+    if ($grid !== '') echo '<section class="card flush" id="duels"><h2 class="pad">'.site_icon('teams').h(t('duels_title')).'</h2>'.$grid.'</section>';
     echo '<div class="filters">';
     foreach ($combat as $s=>$server) echo '<a class="chip" href="'.h(url(['s'=>$s,'p'=>'weapons'])).'">'.h($server['name']).'</a>';
     echo '</div>';

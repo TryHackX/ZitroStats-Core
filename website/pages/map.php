@@ -2,6 +2,9 @@
 // One map (?p=map): a climb map with its times, a map of the statistics with its whole record, a map that is only a file.
 declare(strict_types=1);
 
+require_once __DIR__ . '/../lib/duels.php';
+require_once __DIR__ . '/../lib/map_ranks.php';
+
 function page_map(): void
 {
     $sid = server_id();
@@ -89,7 +92,7 @@ function page_map(): void
         $tiles[t('tl_tile')] = ['value' => t('tl_tile_v', (int) $teleSet['tunnels'], (int) $teleSet['pads']),
             'title' => t('tl_tile_hint', (int) $teleSet['id'], community_date((int) $teleSet['published'], false))] + ($note !== '' ? ['detail' => $note] : []);
     }
-    $heading = h($map) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> <span class="mode">' . h($m['kind']) . '</span>'
+    $heading = h($map) . ' <span class="tier t' . $tier . '">' . h(tier_name($tier)) . '</span> ' . climb_kind_label((string) $m['kind'], true) . map_rotation_badge($sid, $map)
         . (array_key_exists('scores', $m) ? ' ' . climb_points_badge($m['scores']) : '');
     $runsLink = '<a class="btn small" href="' . h(url(['p' => 'recent', 'map' => $map,'q'=>$find])) . '">' . site_icon('history') . h(t('all_runs_map')) . '</a>';
     // the record's history among the map's buttons
@@ -118,8 +121,8 @@ function page_map(): void
     }
     if ($gm !== null) echo map_reset_note($sid, $map);
     echo map_ranked_note($sid, $map);
-    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . map_download_link($sid,$map) . $demoLink . map_rotation_action($sid,$map)
-        . map_coop_action($sid,$map,(string) $m['kind']) . map_ranked_action($sid, $m) . ($gm !== null ? map_reset_action($sid,$map) : '')
+    map_overview($map, $heading, $tiles, $viewer, $viewerTitle, $runsLink . map_download_link($sid,$map) . $demoLink . map_change_button($sid,$map)
+        . map_ranked_action($sid, $m) . ($gm !== null ? map_reset_action($sid,$map) : '')
         . ($viewer !== '' ? tele_map_button($sid, $map) : ''), [], $recordTape || $recordDemo,
         // the difficulty in force, what the runs suggest and the players' votes (lib/tiers.php)
         tier_tile($sid, $m));
@@ -365,9 +368,10 @@ function map_general_page(array $g): void
     $curve = $j['players_by_time'] ?? [];
     echo map_reset_note($sid, $map);
     // the teleport editor on every map of a climb server, also one nobody climbed yet (lib/tele.php tele_map_name)
-    map_overview($map, h($map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . map_rotation_action($sid,$map) . map_reset_action($sid,$map)
+    map_overview($map, map_plain_heading($sid, $map), $tiles, $viewer, t('the_map'), map_download_link($sid,$map) . map_change_button($sid,$map) . map_reset_action($sid,$map)
         . ($viewer !== '' ? tele_map_button($sid, $map) : ''),
         is_array($curve) ? $curve : []);
+    if (server_mode() !== 'climb') echo map_rank_line($sid, $g);
     if ($j) {
         map_details($map, $j);
     } else {
@@ -465,8 +469,19 @@ function map_file_source(int $sid, string $map, bool $known): ?array
     return ['name' => $name, 'file' => $file, 'listed' => $listed !== null, 'row' => $row];
 }
 
+// the heading of a map without runs: its name, its kind when an admin gave it one, and whether the rotation has it
+function map_plain_heading(int $sid, string $map): string
+{
+    return h($map) . ' ' . climb_kind_label(climb_map_kinds($sid, [$map])[mb_strtolower($map, 'UTF-8')] ?? null) . map_rotation_badge($sid, $map);
+}
+
+function map_rotation_badge(int $sid, string $map): string
+{
+    return rotation_has($sid, $map) ? ' <span class="badge ok">' . h(t('allmaps_rot_in')) . '</span>' : '';
+}
+
 // The page of a map without numbers: its rating, its heart, the facts of its file, its picture, the download,
-// the rotation's button or the request, the technical details.
+// the window of what can be changed about it, the technical details.
 function map_file_page(int $sid, array $src): void
 {
     $map = (string) $src['name'];
@@ -500,7 +515,7 @@ function map_file_page(int $sid, array $src): void
         $tiles[t('tech_spawns')] = fmt_num(array_sum($d['spawns']));
     }
     $tiles += upload_credit_tile($sid, $map);
-    $links = map_download_link($sid, $map) . map_rotation_action($sid, $map);
+    $links = map_download_link($sid, $map) . map_change_button($sid, $map);
     $viewer = '';
     if ($file !== null) {
         $viewer = replay_box($map, []);
@@ -508,7 +523,7 @@ function map_file_page(int $sid, array $src): void
         // only the rotation has the file: its picture in the preview, which reads the rotation's archive
         $links = map_preview_link($map, $sid, site_icon('review') . ' ' . h(rot_label('Enlarge map', 'Powiększ mapę')), null, true, false) . $links;
     }
-    map_overview($map, h($map), $tiles, $viewer, t('the_map'), $links . ($viewer !== '' ? tele_map_button($sid, $map) : ''));
+    map_overview($map, map_plain_heading($sid, $map), $tiles, $viewer, t('the_map'), $links . ($viewer !== '' ? tele_map_button($sid, $map) : ''));
     echo '<p class="dim map-file-note">' . site_icon('chart') . ' ' . h(t('map_no_stats')) . '</p>' . ($src['listed'] ? map_free_note($sid, $map) : '');
     if ($d !== null) {
         echo map_tech_details($d, $has, ['name' => $file !== null ? basename($file) : $map . '.pms', 'date' => $file !== null ? (int) @filemtime($file) : 0]);
@@ -602,8 +617,8 @@ function map_details(string $map, array $j): void
     $rows = [[h(t('avg_players')), number_format((float) ($j['avg_players'] ?? 0), 1)], [h(t('joins')), fmt_num($n('joins'))],
         [h(t('leaves')), fmt_num($n('leaves'))], [h(t('kicks')), fmt_num($n('kicks'))], [h(t('joins_spectator')), fmt_num($n('joins_spectator'))],
         [h(t('stayed')), isset($j['stayed_pct']) && $j['stayed_pct'] !== null ? number_format((float) $j['stayed_pct'], 1) . '%' : null],
-        [h(t('loads')), fmt_num($n('loads'))], [h(t('votes_map')), fmt_num($n('votes_started')) . ' / ' . fmt_num($n('votes_won')) . ' / '
-            . fmt_num($n('voted_in'))]];
+        [h(t('loads')), fmt_num($n('loads'))], [h(t('last_loaded')), !empty($j['last_loaded']) ? fmt_date((string) $j['last_loaded']) : null],
+        [h(t('votes_map')), fmt_num($n('votes_started')) . ' / ' . fmt_num($n('votes_won')) . ' / ' . fmt_num($n('voted_in'))]];
     echo '<section class="card"><h2>' . site_icon('players') . h(t('map_traffic')) . '</h2><dl class="kv">' . kv_list($rows) . '</dl></section>';
     // the hits
     $rows = [[h(t('st_selfkills')), fmt_num($n('selfkills'))],
@@ -619,7 +634,7 @@ function map_details(string $map, array $j): void
     $weapons = is_array($j['weapons'] ?? null) ? array_filter($j['weapons'], 'is_array') : [];
     $duels = is_array($j['matchups'] ?? null) ? array_filter($j['matchups'], 'is_array') : [];
     if ($weapons || $duels) {
-        echo '<div class="grid2">';
+        echo '<div class="grid2 even">';
         if ($weapons) {
             usort($weapons, function ($a, $b) {
                 return ((int) ($b['kills'] ?? 0) <=> (int) ($a['kills'] ?? 0)) ?: ((int) ($b['picks'] ?? 0) <=> (int) ($a['picks'] ?? 0));
@@ -665,6 +680,8 @@ function map_details(string $map, array $j): void
         }
         echo '</div>';
     }
+    $grid = duel_grid($duels);
+    if ($grid !== '') echo '<section class="card flush" id="duels"><h2 class="pad">' . site_icon('weapons') . h(t('duels_title')) . '</h2>' . $grid . '</section>';
     // where the kills and the deaths were
     $cells = is_array($j['heat']['cells'] ?? null) ? $j['heat']['cells'] : [];
     if ($cells) {

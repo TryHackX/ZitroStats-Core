@@ -24,34 +24,8 @@ function page_community(): void
         if (in_array($op, ['listadd', 'listdel', 'listmany', 'listnames', 'listedit'], true)) $viewer = list_changer($viewer, (int) post_str('list', 10));
         // an admin without a game account looks pasted names up for a list of the server
         elseif ($op === 'listcheck' && is_admin()) $viewer ??= [];
-        if ($viewer === null) throw new CommunityRefusal(401, t(in_array($op, ['request', 'rotation_add'], true) ? 'req_signin' : 'fav_signin'));
-        if ($op === 'request') {
-            $r = request_make(server_id(), post_str('kind', 8), post_str('map', 120));
-            $out = ['ok'=>true, 'message'=>$r['message'], 'badge'=>$r['badge'], 'votes'=>$r['votes']];
-        } elseif ($op === 'rotation_add') {
-            // a moderator (when the admin lets him) adds a map at once; admins use the panel's form (pages/maplist.php)
-            if (!rotation_can_add()) throw new CommunityRefusal(403, t('mod_denied'));
-            // a map file of the server's folders the rotation does not have, as a player's request needs it
-            $name = request_map(server_id(), 'rotation', post_str('name', 120));
-            try {
-                $job = rotation_add_map(server_id(), $name, request_actor());
-            } catch (DomainException $e) {
-                throw new CommunityRefusal(409, $e->getMessage());
-            } catch (CommunityRefusal $e) {
-                throw $e;
-            } catch (RuntimeException $e) {
-                // the rotation's folder could not take the job, or the database failed
-                error_log('ZitroStats website: rotation add: ' . $e->getMessage());
-                throw new CommunityRefusal(503, t('failed'));
-            }
-            $out = ['job'=>$job, 'message'=>t('rot_added', $name)];
-        } elseif ($op === 'rotation_state') {
-            // what the game host made of it: the page of the moderator who added the map asks with the number it got
-            if (!rotation_can_add()) throw new CommunityRefusal(403, t('mod_denied'));
-            $dir = rotation_dir(server_id());
-            $state = $dir ? rotation_job_state($dir, post_str('job', 32)) : ['status'=>'gone'];
-            $out = ['status'=>$state['status'], 'message'=>map_check_error_text((string) ($state['message'] ?? ''))];
-        } elseif ($op === 'fav' || $op === 'unfav') {
+        if ($viewer === null) throw new CommunityRefusal(401, t('fav_signin'));
+        if ($op === 'fav' || $op === 'unfav') {
             $r = community_fav(server_id(), post_str('map', 120), $op === 'fav');
             // the number only where the pages show it
             $out = ['on'=>$r['on'], 'message'=>t($r['on'] ? 'fav_added' : 'fav_removed'), 'notice'=>$r['notice']]

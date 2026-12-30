@@ -26,8 +26,8 @@ const PLAYER_BACK_TABS = ['favorites','ratings','lists','uploads','follows','fri
 function player_destination(): array
 {
     $page = get_str('p',20) ?: 'home';
-    // maptools: the window over a map; a link of an e-mail opens a tab of the account
-    $target = $page === 'account' ? (get_str('back',20) ?: 'account') : ($page === 'maptools' ? 'map' : $page);
+    // maptools, mapchange: the windows over a map; a link of an e-mail opens a tab of the account
+    $target = $page === 'account' ? (get_str('back',20) ?: 'account') : ($page === 'maptools' || $page === 'mapchange' ? 'map' : $page);
     $param = PLAYER_BACK[$target] ?? null;
     if ($param === null) return [];
     if ($param === '') return ['back'=>$target];

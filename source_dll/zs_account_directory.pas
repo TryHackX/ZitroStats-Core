@@ -46,7 +46,7 @@ type
     function MailDue(Id,Fresh,Oldest:Int64):Int64; virtual;
     { somebody logged in to the account of P with its password on this computer and network: a player who comes to
       another server from there for the first time is asked for that password instead of starting from nothing. The
-      network is part of it: a copy of the computer's ID from somewhere else leads nowhere. }
+      network is part of it: the ID of the computer alone leads nowhere. }
     procedure NoteComputer(const P:TPlayerProfile; const Hwid,Net:AnsiString); virtual;
     { the owner asked on a computer that it opens no account of theirs any more (/logout, /account untrust) }
     procedure ForgetComputer(const Hwid:AnsiString); virtual;

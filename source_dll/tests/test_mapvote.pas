@@ -11,7 +11,7 @@ program test_mapvote;
 
 uses
   {$IFDEF UNIX}cthreads,{$ENDIF}
-  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_maps, zs_engine, zs_commands, zs_climbrec, zs_climb,
+  SysUtils, Classes, Math, zs_types, zs_util, zs_config, zs_maps, zs_engine, zs_commands, zs_climbrec, zs_climb, zs_export,
   zs_testkit, zs_testengine;
 
 var
@@ -418,6 +418,25 @@ begin
   finally
     L.Free;
   end;
+end;
+
+{ what the website hears of the order: "maplist_random_at" of the server's record, unix time, 0 = as in mapslist.txt }
+function RandomSaid: Int64;
+const
+  KEY = '"maplist_random_at": ';
+var
+  Totals: array[0..WSLOT_COUNT - 1] of TWeaponTotals;
+  S: AnsiString;
+begin
+  FillChar(Totals, SizeOf(Totals), 0);
+  EnterCriticalSection(Engine.StateLock);
+  try
+    S := ServerJson(Engine, Totals);
+  finally
+    LeaveCriticalSection(Engine.StateLock);
+  end;
+  Delete(S, 1, Pos(KEY, S) + Length(KEY) - 1);
+  Result := StrToInt64Def(Copy(S, 1, Pos(',', S) - 1), -1);
 end;
 
 { the last random order was made so many seconds ago, on another map }
@@ -1466,6 +1485,7 @@ begin
   Check('round: the last map of the list shuffles it for the next round', Loads(S, 4, MAPLIST_MAPCHANGE) and
     Written('maps list shuffled for its next round (ShuffleMapList): 5 maps'));
   Check('round: the list that comes back on the same map is not shuffled again', not Loads(RandomList, 4, MAPLIST_CHANGED));
+  Check('the website hears when the list went in its random order', Abs(UnixNow - RandomSaid) <= 60);
   { off: the order of the file comes back at once, and stays }
   Acts.Clear;
   ShuffleSetting('off');
@@ -1473,6 +1493,7 @@ begin
     (Count(Acts, ACT_MAPLIST_LOAD, -1, 'mapslist_random') = 0) and
     Written('maps list in the order of mapslist.txt again (ShuffleMapList = off)'));
   Check('off: no random order at a start or later', not Loads(LIST5, 1, MAPLIST_START) and not Loads(LIST5, 4, MAPLIST_MAPCHANGE));
+  Check('off: the website hears that the order is the one of mapslist.txt', RandomSaid = 0);
   Acts.Clear;
   ShuffleSetting('off');
   Check('off: a reload without a change loads nothing', Count(Acts, ACT_MAPLIST_LOAD, -1, '') = 0);

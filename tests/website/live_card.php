@@ -24,13 +24,15 @@ function row(string $sql, array $args = []): ?array
 }
 function rows(string $sql, array $args = []): array
 {
-    return str_contains($sql, 'FROM zs_players') ? array_map(static fn(array $p): array => ['profile_id' => $p[0], 'name' => $p[1], 'last_seen' => date('Y-m-d H:i:s', time() - $p[2])], LAST_SEEN) : [];
+    return str_contains($sql, 'FROM zs_players') && !str_contains($sql, 'GROUP BY name') ? array_map(static fn(array $p): array => ['profile_id' => $p[0], 'name' => $p[1], 'last_seen' => date('Y-m-d H:i:s', time() - $p[2])], LAST_SEEN) : [];
 }
 function val(string $sql, array $args = []) { return str_contains($sql, 'zs_climb_runs') ? 77 : null; }
 function cached_for(string $what, int $seconds, callable $calculate): array { return $calculate(); }
 function profile_hide_gen(): int { return 0; }
 function community_hidden_batch(int $sid, array $pids): array { return [7 => ['activity' => true], 8 => ['stats' => true]]; }
 function community_viewer(): ?array { return null; }
+function is_admin(): bool { return $GLOBALS['admin'] ?? false; }
+function accounts_by_old_name(array $sids, string $find, bool $exact = false): array { return $exact && $find === 'Before' ? [1 => [9 => 'Before']] : []; }
 function community_can_moderate(): bool { return $GLOBALS['moderates'] ?? false; }
 function community_here(): string { return 's=1'; }
 function csrf_field(): string { return '<csrf>'; }
@@ -135,6 +137,11 @@ check(!str_contains(shown(3, $climb), 'p=live') && facts(shown(3, $climb))['Mode
 $head = shown(1, $climb, 30, 'head');
 check(str_contains($head, '<dl') && str_contains($head, '203.0.113.5:23073') && !str_contains($head, 'sl-body'), 'over the live map only the head');
 check(!str_contains(shown(1, array_diff_key($climb, ['chat' => 1])), 'sl-chat'), 'no chat sent: no section');
+$GLOBALS['admin'] = true;
+check(str_contains(shown(1, array_diff_key($climb, ['chat' => 1])), 'WebLiveChat = 1') && !str_contains(shown(1, $climb), 'WebLiveChat'), 'an admin reads how to switch the chat on');
+$GLOBALS['admin'] = false;
+$old = live_chat_people(1, [['n' => 1, 't' => 1, 'name' => 'Before', 'text' => 'x', 'spec' => false], ['n' => 2, 't' => 1, 'name' => 'Nobody', 'text' => 'x', 'spec' => false]]);
+same([9, null], [$old[0]['pid'] ?? null, $old[1]['pid'] ?? null], 'a line under an earlier name leads to the account that had it');
 $GLOBALS['moderates'] = true;
 $theirs = shown(1, $climb);
 $GLOBALS['moderates'] = false;

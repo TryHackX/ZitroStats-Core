@@ -481,6 +481,7 @@ begin
   end;
   MvAction(ACT_MAPLIST_LOAD, 0, RANDOM_LIST);
   MV.ShuffleMs := Int64(GetTickCount64);
+  MV.ShuffleAt := UnixNow;
   if Cur >= 0 then
     Info := Format('%d maps in a random order, next: %s', [n, NextName])
   else
